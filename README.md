@@ -40,7 +40,7 @@ python demo_offline.py your-recording.mp3
 - 🎚️ Strength slider (dry/wet mix) + one-click Bypass
 - 📊 Input & clean-output level meters + voice detection indicator
 - 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
-- 💾 Remembers mic/output/strength — after the first **Start** it
+- 💾 Select your microphone only - output is automatic. Remembers mic/strength — after the first **Start** it
   auto-starts on launch with the same settings (Stop turns that off)
 - 🪟 Optional **Windows startup** (Advanced → *Windows start hole auto
   chalao*): at PC boot MuteNoise starts **hidden in the system tray**
@@ -68,7 +68,7 @@ checks for it and offers the official download page if missing
 `VBCABLE_Setup_x64.exe` → **Run as administrator**, restart PC).
 Then open MuteNoise from the Desktop icon and press the big
 **Start** button. In Zoom/Discord/Meet, set the microphone to
-**`CABLE Output`**. Settings are saved in `%APPDATA%\MuteNoise\`,
+**`Mute Noise Microphone`** (shown as `CABLE Output` if Windows rename needs admin). Settings are saved in `%APPDATA%\MuteNoise\`,
 never next to the exe.
 
 > ⚠️ **Windows SmartScreen warning / "Windows protected your PC"**
@@ -113,7 +113,7 @@ Need manual device choice, bypass or level meters? Press
 
 ### Step 4: Use it in your app
 In Zoom / Discord / Google Meet / Messenger settings, set the
-microphone to **`CABLE Output`**. Done — the other side now hears
+microphone to **`Mute Noise Microphone`** (shown as `CABLE Output` if Windows rename needs admin). Done — the other side now hears
 your clean voice.
 
 ### Building the .exe yourself
@@ -147,7 +147,7 @@ a driver.
   slider 100 rakho, kotha bolar somoy niche level meter norche kina
   dekho. Meter na norle mic select vul (Advanced-e Hands-Free mic dao).
   / Voice not reaching the call: output must be CABLE Input here and
-  microphone CABLE Output in the call app; watch the level meter.
+  microphone Mute Noise Microphone (CABLE Output) in the call app; watch the level meter.
 
 - **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
   তারপর MuteNoise-এ **Advanced / Bistarito** খুলে **Refresh** চাপ দাও।

@@ -325,7 +325,8 @@ DEFAULT_SETTINGS = {
     "windows_startup": False,
     "startup_auto_enabled": False,
     "minimize_to_tray": True,
-    "language": "bn",
+    "language": "en",
+    "virtual_mic_original": "",
     "settings_version": 2,
 }
 
@@ -336,7 +337,8 @@ def _clean_settings(saved):
     data = dict(DEFAULT_SETTINGS)
     if not isinstance(saved, dict):
         return data
-    for key in ("input_device_name", "output_device_name"):
+    for key in ("input_device_name", "output_device_name",
+                "virtual_mic_original"):
         if isinstance(saved.get(key), str):
             data[key] = saved[key]
     try:

@@ -216,6 +216,9 @@ def _install_mocks():
          "max_output_channels": 0, "hostapi": 1, "default_samplerate": 16000},
         {"name": "Microphone (Realtek)", "max_input_channels": 2,
          "max_output_channels": 0, "hostapi": 1, "default_samplerate": 48000},
+        {"name": "CABLE Output (VB-Audio Virtual Cable)",
+         "max_input_channels": 2, "max_output_channels": 0,
+         "hostapi": 1, "default_samplerate": 48000},
         {"name": "Speakers (Realtek)", "max_input_channels": 0,
          "max_output_channels": 2, "hostapi": 1, "default_samplerate": 48000},
         {"name": "CABLE Input (VB-Audio Virtual Cable)",
@@ -241,7 +244,7 @@ _settings = {
     "input_device_name": "", "output_device_name": "CABLE Input",
     "strength": 90, "bypass": False,
     "autostart": False, "windows_startup": False,
-    "minimize_to_tray": True, "language": "bn"}
+    "minimize_to_tray": True, "language": "en"}
 app_mod.load_settings = lambda: dict(_settings)
 app_mod.save_settings = lambda data: _saved.append(dict(data)) or True
 
@@ -277,7 +280,7 @@ def _make_app(**over):
         "input_device_name": "", "output_device_name": "CABLE Input",
         "strength": 90, "bypass": False,
         "autostart": False, "windows_startup": False,
-        "minimize_to_tray": True, "language": "bn"})
+        "minimize_to_tray": True, "language": "en"})
     _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
@@ -290,12 +293,11 @@ def test_app_constructs_and_selects_devices():
     # WASAPI only: no MME duplicates / truncated names
     assert a.in_box["values"] == ["Headset (Airbuds Hands-Free)",
                                   "Microphone (Realtek)"], a.in_box["values"]
-    assert "CABLE Input (VB-Audio Virtual Cable)" in a.out_box["values"]
-    assert all("Virtual" not in v or "Cable" in v
-               for v in a.out_box["values"])
-    # Hands-Free mic and CABLE Input auto-selected
+    # No output selector anywhere; virtual mics hidden from mic list
+    assert not hasattr(a, "out_box")
+    assert all("CABLE" not in v for v in a.in_box["values"])
     assert a.in_box["values"][a.in_box.current()].startswith("Headset")
-    assert a.out_box["values"][a.out_box.current()].startswith("CABLE Input")
+    assert "CABLE Input" in a._selected()[1][1]  # automatic internally
     assert a.start_btn.kw["text"] == "Start"
     assert a.strength_var.get() == 90
 
@@ -310,12 +312,11 @@ def test_simple_view_default_advanced_hidden():
     assert "Advanced" in a.advanced_btn.kw["text"]
     # Auto-detected devices shown as small text
     info = a.device_info.kw["text"]
-    assert "Hands-Free" in info and "CABLE Input" in info, info
+    assert "Hands-Free" in info and "Mute Noise Microphone" in info, info
     # Toggle shows advanced (dropdowns/bypass/meters), toggle again hides
     a._toggle_advanced()
     assert a.advanced_open is True and a.advanced_frame.packed is True
-    assert a.in_box.master is a.advanced_frame
-    assert a.out_box.master is a.advanced_frame
+    assert a.in_box.master is not a.advanced_frame  # mic select in simple view
     assert a.in_meter.master is a.advanced_frame
     a._toggle_advanced()
     assert a.advanced_open is False and a.advanced_frame.packed is False
@@ -329,8 +330,7 @@ def test_auto_select_prefers_handsfree_and_cable_over_saved():
     a.settings["output_device_name"] = "Speakers (Realtek)"
     a._refresh()
     assert "Hands-Free" in a.in_box["values"][a.in_box.current()]
-    assert "CABLE Input" in a.out_box["values"][a.out_box.current()]
-    assert "CABLE Input" in a.device_info.kw["text"]
+    assert "CABLE Input" in a._selected()[1][1]
 
 
 def test_start_stop_cycle():
@@ -341,8 +341,8 @@ def test_start_stop_cycle():
     assert "Hands-Free" in in_name and "CABLE Input" in out_name
     assert abs(strength - 0.9) < 1e-9 and bypass is False
     assert a.start_btn.kw["text"] == "Stop"
-    assert a.in_box.kw["state"] == "disabled"
-    assert "CABLE Output" in a.status.kw["text"]
+    assert a.in_box.kw["state"] == "readonly"  # mic changeable while running
+    assert "Mute Noise Microphone" in a.status.kw["text"]
     a._start_stop()
     assert not a.running and a.engine.stopped
     assert a.start_btn.kw["text"] == "Start"
@@ -357,7 +357,7 @@ def test_autostart_remembers_last_devices_and_starts():
                   input_device_name="Microphone (Realtek)",
                   output_device_name="Speakers (Realtek)", strength=70)
     assert a.in_box["values"][a.in_box.current()] == "Microphone (Realtek)"
-    assert "CABLE Input" in a.out_box["values"][a.out_box.current()]
+    assert "CABLE Input" in a._selected()[1][1]
     assert a.strength_var.get() == 70
     # Auto-start scheduled via after(300, _auto_start); fire it.
     cbs = [cb for cb in a._after.values()
@@ -400,18 +400,30 @@ def test_windows_startup_checkbox():
 
 def test_language_toggle_bangla_english_remembered():
     a = _make_app()
-    assert a.lang == "bn"  # default Bangla
-    assert "নয়েজ" in a.subtitle_label.kw["text"]
-    assert a.lang_btn.kw["text"] == "English"
+    assert a.lang == "en"  # default English
+    assert a.subtitle_label.kw["text"].startswith("Remove mic noise")
+    assert a.lang_btn.kw["text"] == "বাংলা"
     _saved.clear()
     a._toggle_language()
-    assert a.lang == "en"
-    assert a.subtitle_label.kw["text"].startswith("Remove mic noise")
-    assert a.donate_btn.kw["text"] == "Donate"
-    assert a.lang_btn.kw["text"] == "বাংলা"
-    assert _saved[-1]["language"] == "en"
+    assert a.lang == "bn"
+    assert "নয়েজ" in a.subtitle_label.kw["text"]
+    assert a.lang_btn.kw["text"] == "English"
+    assert _saved[-1]["language"] == "bn"
     a._toggle_language()
-    assert a.lang == "bn" and _saved[-1]["language"] == "bn"
+    assert a.lang == "en" and _saved[-1]["language"] == "en"
+
+
+def test_mic_select_auto_starts():
+    a = _make_app()
+    assert not a.running
+    a.in_box.current(1)  # Realtek mic
+    a._on_mic_selected()
+    assert a.running and "Realtek" in a.engine.started[4]
+    assert "CABLE Input" in a.engine.started[5]
+    # Changing mic while running restarts with new mic
+    a.in_box.current(0)
+    a._on_mic_selected()
+    assert a.running and "Hands-Free" in a.engine.started[4]
 
 
 def test_donate_dialog_mfs_and_crypto_qr():
@@ -461,7 +473,7 @@ def test_engine_status_from_thread_via_queue():
     a._tick()
     assert "disconnect" in a.status.kw["text"]
     assert a.status.kw["fg"] == "orange"
-    assert "হ্যাঁ" in a.vad_label.kw["text"]
+    assert "Yes" in a.vad_label.kw["text"]
 
 
 def test_close_minimizes_to_tray_and_exit_stops():
@@ -493,7 +505,7 @@ def test_close_minimizes_to_tray_and_exit_stops():
 
 
 def test_background_boot_hidden_and_autostarts():
-    _settings.update({"autostart": False, "windows_startup": True})
+    _settings.update({"autostart": True, "windows_startup": True})
     a = app_mod.App(background=True)
     a.engine = FakeEngine()
     assert a.kw.get("withdrawn") is True  # hidden in tray at boot
@@ -504,12 +516,22 @@ def test_background_boot_hidden_and_autostarts():
     assert a.running and a.engine.started is not None
 
 
+def test_background_after_stop_does_not_autostart():
+    _settings.update({"autostart": False, "windows_startup": False,
+                      "language": "en"})
+    a = app_mod.App(background=True)
+    a.engine = FakeEngine()
+    assert not a.kw.get("withdrawn")
+    assert not [cb for cb in a._after.values()
+                if getattr(cb, "__name__", "") == "_auto_start"]
+
+
 def test_list_devices_fallbacks():
     orig_q, orig_h = _sd.query_devices, _sd.query_hostapis
     try:
         _sd.query_hostapis = lambda: [{"name": "MME"}]  # no WASAPI
         devs = app_mod.list_devices("in")
-        assert len(devs) == 3  # everything, duplicates included
+        assert len(devs) == 3  # real mics only, virtual CABLE filtered
 
         def raise_err(index=None):
             raise RuntimeError("PortAudio error")
@@ -526,7 +548,7 @@ def test_friendly_errors():
         ("rnnoise.dll paoa jay nai", "setup.bat"),
         ("Device unavailable [PaErrorCode -9996]", "Refresh"),
         ("Invalid sample rate [PaErrorCode -9997]", "48000"),
-        ("something totally new", "Hands-Free"),
+        ("something totally new", "Select your microphone"),
     ]
     for raw, needle in cases:
         assert needle in app_mod.friendly_error(Exception(raw)), raw
@@ -545,9 +567,9 @@ def test_corrupt_settings_never_crash():
     assert clean["autostart"] is False
     assert clean["windows_startup"] is False
     assert _clean_settings({"autostart": True})["autostart"] is True
-    assert _clean_settings({})["language"] == "bn"
+    assert _clean_settings({})["language"] == "en"
     assert _clean_settings({"language": "en"})["language"] == "en"
-    assert _clean_settings({"language": "xx"})["language"] == "bn"
+    assert _clean_settings({"language": "xx"})["language"] == "en"
     assert _clean_settings({"strength": 9999})["strength"] == 100
     # old-version 0/negative migrates to 100 (stuck-slider fix)
     assert _clean_settings({"strength": -5})["strength"] == 100

@@ -56,51 +56,51 @@ DONATE_B64 = {"mfs_qr": MFS_QR_B64, "crypto_qr": CRYPTO_QR_B64}
 STRINGS = {
     "bn": {
         "subtitle": "মাইকের নয়েজ কমাও, পরিষ্কার ভয়েস পাঠাও",
-        "start": "Start", "stop": "Stop",
-        "status_off": "বন্ধ আছে। Start চাপ দাও।",
-        "status_stopped": "বন্ধ আছে। আবার Start না দিলে background-এও চলবে না।",
+        "start": "চালু করো", "stop": "বন্ধ করো",
+        "status_off": "মাইক্রোফোন বেছে নিলেই অটো চালু হবে।",
+        "status_stopped": "বন্ধ আছে। আবার চালু না করলে পেছনেও চলবে না।",
         "status_auto": "অটো-স্টার্ট হচ্ছে...",
-        "status_running": "চলছে! Zoom/Discord-এ মাইক 'CABLE Output'। X চাপলে tray-তে লুকাবে, বন্ধ হবে না — বন্ধ করতে Stop চাপো।",
-        "auto_fail": "অটো-স্টার্ট হলো না। মাইক কানেক্ট করে Start চাপ দাও।",
+        "status_running": "চলছে! কল অ্যাপে মাইক হিসেবে 'Mute Noise Microphone' বেছে নাও (CABLE Output)।",
+        "auto_fail": "অটো চালু হলো না। মাইক কানেক্ট করে আবার বেছে নাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
         "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
-        "advanced": "Advanced / বিস্তারিত",
-        "mic_label": "মাইক্রোফোন (তোমার আসল মাইক):",
-        "output_label": "আউটপুট (CABLE Input সিলেক্ট করো):",
-        "refresh": "Refresh",
-        "bypass": "Bypass (নয়েজ কমানো বন্ধ, আসল ভয়েস যাবে)",
-        "win_startup": "Windows start হলে অটো চালাও (PC on হলে MuteNoise খুলবে)",
-        "tray_close": "Close চাপলে tray-তে লুকাবে (background-এ চলতে থাকবে)",
-        "mic_level": "মাইক লেভেল (আসল):",
-        "out_level": "পরিষ্কার ভয়েস লেভেল (আউটপুট):",
+        "advanced": "বিস্তারিত",
+        "mic_label": "মাইক্রোফোন বেছে নাও:",
+        "virtual_mic": "কল অ্যাপে মাইক: Mute Noise Microphone (CABLE Output)",
+        "refresh": "হালনাগাদ",
+        "bypass": "বাইপাস (নয়েজ কমানো বন্ধ, আসল ভয়েস যাবে)",
+        "win_startup": "উইন্ডোজ চালু হলে অটো চালাও",
+        "tray_close": "বন্ধের বোতামে ট্রেতে লুকাবে (চলতে থাকবে)",
+        "mic_level": "মাইকের মাত্রা (আসল):",
+        "out_level": "পরিষ্কার ভয়েসের মাত্রা:",
         "vad": "ভয়েস ধরা পড়ছে: ", "vad_yes": "হ্যাঁ", "vad_no": "না",
-        "donate": "Donate / সাহায্য করো",
+        "donate": "সাহায্য করো",
         "donate_title": "MuteNoise-কে সাহায্য করো",
         "donate_text": "MuteNoise ফ্রি ও ওপেন সোর্স। ভালো লাগলে যেকোনো পরিমাণ সাহায্য করতে পারো — ধন্যবাদ!",
-        "pay_mfs": "Pay With MFS (বাংলাদেশ)",
-        "pay_crypto": "Pay With Crypto (বিশ্ব)",
+        "pay_mfs": "এমএফএস দিয়ে দাও (বাংলাদেশ)",
+        "pay_crypto": "ক্রিপ্টো দিয়ে দাও (বিশ্ব)",
         "donate_note": "QR স্ক্যান করে পেমেন্ট করো। যাচাই ম্যানুয়ালি হয়, অটো-ভেরিফাই হয় না।",
-        "sponsors": "GitHub Sponsors",
+        "sponsors": "গিটহাব স্পনসরস",
         "close": "বন্ধ করো",
-        "no_device": "মাইক বা আউটপুট পাওয়া যায়নি। ডিভাইস কানেক্ট করে Refresh চাপ দাও।",
-        "no_cable": "CABLE Input পাওয়া যায়নি — VB-CABLE ইনস্টল করে PC রিস্টার্ট দাও (setup.bat দেখো)।",
-        "win_on": "Windows start হলে MuteNoise অটো খুলবে।",
-        "win_off": "Windows অটো-স্টার্ট বন্ধ।",
-        "win_fail": "Windows startup সেট হলো না (শুধু Windows-এ কাজ করে)।",
+        "no_device": "মাইক্রোফোন পাওয়া যায়নি। মাইক কানেক্ট করে হালনাগাদ চাপ দাও।",
+        "no_cable": "ভার্চুয়াল মাইক পাওয়া যায়নি — ভিবি-কেবল ইনস্টল করে পিসি রিস্টার্ট দাও।",
+        "win_on": "উইন্ডোজ চালু হলে অটো খুলবে।",
+        "win_off": "উইন্ডোজ অটো চালু বন্ধ।",
+        "win_fail": "উইন্ডোজ অটো চালু সেট হলো না।",
     },
     "en": {
         "subtitle": "Remove mic noise, send clean voice",
         "start": "Start", "stop": "Stop",
-        "status_off": "Off. Press Start.",
+        "status_off": "Select your microphone - it starts automatically.",
         "status_stopped": "Off. It will not run in the background until you press Start again.",
         "status_auto": "Auto-starting...",
-        "status_running": "Running! Mic in Zoom/Discord: 'CABLE Output'. X minimizes to tray (not off) - press Stop to turn off.",
-        "auto_fail": "Auto-start failed. Connect your mic and press Start.",
+        "status_running": "Running! In your call app select 'Mute Noise Microphone' (CABLE Output) as the mic.",
+        "auto_fail": "Auto-start failed. Connect your mic and select it again.",
         "strength": "Noise suppression strength:",
         "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
         "advanced": "Advanced",
-        "mic_label": "Microphone (your real mic):",
-        "output_label": "Output (select CABLE Input):",
+        "mic_label": "Select microphone:",
+        "virtual_mic": "Call-app mic: Mute Noise Microphone (CABLE Output)",
         "refresh": "Refresh",
         "bypass": "Bypass (suppression off, raw voice passes through)",
         "win_startup": "Start automatically with Windows (opens at PC boot)",
@@ -116,7 +116,7 @@ STRINGS = {
         "donate_note": "Scan the QR to pay. Verification is manual only, never automatic.",
         "sponsors": "GitHub Sponsors",
         "close": "Close",
-        "no_device": "No mic/output device found. Connect a device and press Refresh.",
+        "no_device": "No microphone found. Connect a mic and press Refresh.",
         "no_cable": "CABLE Input not found — install VB-CABLE and restart the PC (see setup.bat).",
         "win_on": "MuteNoise will open automatically at Windows startup.",
         "win_off": "Windows auto-start off.",
@@ -150,6 +150,15 @@ def clean_device_name(name):
     return cleaned or raw
 
 
+VIRTUAL_MARKERS = ("cable", "vb-audio", "virtual", "voicemeeter",
+                   "steam streaming", "nvidia broadcast", "obs virtual")
+
+
+def is_virtual_device(name):
+    low = str(name or "").lower()
+    return any(m in low for m in VIRTUAL_MARKERS)
+
+
 def list_devices(kind):
     """[(index, name)] for input/output devices.
 
@@ -181,6 +190,12 @@ def list_devices(kind):
                     wasapi_devs.append((i, str(d["name"])))
         except Exception:
             continue
+    if kind == "in":
+        # Real microphones only: never show virtual/cable devices.
+        all_devs = [(i, n) for i, n in all_devs
+                    if not is_virtual_device(n)]
+        wasapi_devs = [(i, n) for i, n in wasapi_devs
+                       if not is_virtual_device(n)]
     if not wasapi_devs:
         return all_devs
     # WASAPI first, but keep devices that only exist on another host
@@ -196,7 +211,7 @@ def list_devices(kind):
     return merged
 
 
-def friendly_error(e):
+def friendly_error(e, lang="en"):
     msg = str(e)
     low = msg.lower()
     if "winerror 193" in low or "not a valid win32" in low or \
@@ -229,9 +244,11 @@ def friendly_error(e):
         return ("Windows audio device paoa jacche na. Mic/headphone connect "
                 "kore Refresh chap dao.\n\nNo audio device found. Connect "
                 "a mic/headphone and press Refresh.")
-    return (f"Problem hoise / Something went wrong:\n{msg}\n\n"
-            "Tip: Airbuds 'Hands-Free' mic select koro, output-e "
-            "'CABLE Input' dao, tarpor Start chap dao.")
+    if lang == "bn":
+        return (f"সমস্যা হয়েছে:\n{msg}\n\n"
+                "মাইক্রোফোন আবার বেছে নাও, তারপর আবার চেষ্টা করো।")
+    return (f"Something went wrong:\n{msg}\n\n"
+            "Select your microphone again, then try again.")
 
 
 class App(tk.Tk):
@@ -262,9 +279,9 @@ class App(tk.Tk):
         # True after first Start (saved): relaunch auto-starts with the
         # same mic/output/strength, no selecting again. Stop clears it.
         self._autostart = bool(self.settings.get("autostart"))
-        self.lang = self.settings.get("language", "bn")
+        self.lang = self.settings.get("language", "en")
         if self.lang not in STRINGS:
-            self.lang = "bn"
+            self.lang = "en"
         pad = {"padx": 14, "pady": 5}
 
         # ---- Simple view (default): just Start, status, strength ----
@@ -289,6 +306,11 @@ class App(tk.Tk):
                                     font=("Segoe UI", 9),
                                     wraplength=400, justify="center")
         self.device_info.pack(padx=14, pady=2)
+        self.mic_label_w = tk.Label(self, text="")
+        self.mic_label_w.pack(anchor="w", **pad)
+        self.in_box = ttk.Combobox(self, state="readonly")
+        self.in_box.pack(fill="x", **pad)
+        self.in_box.bind("<<ComboboxSelected>>", self._on_mic_selected)
 
         self.strength_label = tk.Label(self, text="")
         self.strength_label.pack(anchor="w", **pad)
@@ -323,20 +345,6 @@ class App(tk.Tk):
         # ---- Advanced view (hidden until toggled) ----
         adv = tk.Frame(self)
         self.advanced_frame = adv
-
-        self.mic_label_w = tk.Label(adv, text="")
-        self.mic_label_w.pack(anchor="w", **pad)
-        self.in_box = ttk.Combobox(adv, state="readonly")
-        self.in_box.pack(fill="x", **pad)
-        self.in_box.bind("<<ComboboxSelected>>",
-                         lambda _e: self._update_device_info())
-
-        self.out_label_w = tk.Label(adv, text="")
-        self.out_label_w.pack(anchor="w", **pad)
-        self.out_box = ttk.Combobox(adv, state="readonly")
-        self.out_box.pack(fill="x", **pad)
-        self.out_box.bind("<<ComboboxSelected>>",
-                          lambda _e: self._update_device_info())
 
         self.refresh_btn = tk.Button(adv, text="Refresh", command=self._refresh)
         self.refresh_btn.pack(pady=6)
@@ -387,9 +395,10 @@ class App(tk.Tk):
         self._start_tray()
         self._tick_id = self.after(100, self._tick)
         self.protocol("WM_DELETE_WINDOW", self._close)
-        if self._background:
-            # Windows boot: hidden in tray, engine auto-starts.
-            self._autostart = True
+        if self._background and self._autostart:
+            # Windows boot after Start: hidden in tray, engine on.
+            # If user pressed Stop, _autostart is False and boot
+            # launch must NOT turn it back on.
             if self.tray_icon is not None:
                 self.withdraw()
         if self._autostart and sd is not None:
@@ -436,7 +445,6 @@ class App(tk.Tk):
         self.advanced_btn.config(
             text=self.S("advanced") + (" -" if self.advanced_open else " +"))
         self.mic_label_w.config(text=self.S("mic_label"))
-        self.out_label_w.config(text=self.S("output_label"))
         self.refresh_btn.config(text=self.S("refresh"))
         self.bypass_cb.config(text=self.S("bypass"))
         self.win_cb.config(text=self.S("win_startup"))
@@ -573,8 +581,7 @@ class App(tk.Tk):
             self.device_info.config(text="")
             return
         self.device_info.config(
-            text=f"Mic: {clean_device_name(in_name)}\n"
-                 f"Output: {clean_device_name(out_name)}")
+            text=f"{clean_device_name(in_name)}\n{self.S('virtual_mic')}")
 
     def _refresh(self):
         if self.running:
@@ -582,7 +589,6 @@ class App(tk.Tk):
         self.in_devs = list_devices("in")
         self.out_devs = list_devices("out")
         self.in_box["values"] = [clean_device_name(n) for _, n in self.in_devs]
-        self.out_box["values"] = [clean_device_name(n) for _, n in self.out_devs]
         pos = self._auto_pos(
             self.in_devs,
             ("hands-free", "airpods", "airbuds", "headset"),
@@ -590,12 +596,6 @@ class App(tk.Tk):
             saved_first=self._autostart)
         if pos is not None:
             self.in_box.current(pos)
-        pos = self._auto_pos(
-            self.out_devs, ("cable input",),
-            self.settings["output_device_name"],
-            saved_first=self._autostart, force_prefers=True)
-        if pos is not None:
-            self.out_box.current(pos)
         self._update_device_info()
         if not self.in_devs or not self.out_devs:
             self.status.config(text=self.S("no_device"), fg="red")
@@ -605,12 +605,29 @@ class App(tk.Tk):
             self.status.config(text=self.S("status_off"), fg="gray")
 
     def _selected(self):
-        in_pos, out_pos = self.in_box.current(), self.out_box.current()
-        if in_pos < 0 or out_pos < 0 or in_pos >= len(self.in_devs) \
-                or out_pos >= len(self.out_devs):
-            raise ValueError("Mic ar output select koro age. / "
-                             "Select a mic and output first.")
-        return self.in_devs[in_pos], self.out_devs[out_pos]
+        in_pos = self.in_box.current()
+        if in_pos < 0 or in_pos >= len(self.in_devs):
+            raise ValueError("Select a microphone first.")
+        # Output is automatic: CABLE Input internally, never a UI choice.
+        out = None
+        for dev in getattr(self, "out_devs", []):
+            if "cable input" in dev[1].lower():
+                out = dev
+                break
+        if out is None:
+            raise ValueError("CABLE Input not found - install VB-CABLE "
+                             "and restart the PC.")
+        return self.in_devs[in_pos], out
+
+    def _on_mic_selected(self, _event=None):
+        """Selecting a mic auto-starts processing (restart if running)."""
+        self._update_device_info()
+        if self.running:
+            self.engine.stop()
+            self.running = False
+            self._start_stop()
+        else:
+            self._start_stop()
 
     # ------------------------------------------------------------ control
     def _apply(self, save=False):
@@ -645,9 +662,7 @@ class App(tk.Tk):
             text=self.S("stop") if running else self.S("start"),
             bg="#c0392b" if running else "#1a9e4b",
             activebackground="#96281b" if running else "#157a39")
-        state = "disabled" if running else "readonly"
-        self.in_box.config(state=state)
-        self.out_box.config(state=state)
+        self.in_box.config(state="readonly")  # change mic anytime
         self.refresh_btn.config(state="disabled" if running else "normal")
 
     def _auto_start(self):
@@ -724,6 +739,7 @@ class App(tk.Tk):
     def _start_stop(self, auto=False):
         if self.running:
             self.engine.stop()
+            restore_virtual_mic_name(self.settings.get("virtual_mic_original"))
             self._turn_off_autostart()
             self._save()
             self._set_running_ui(False)
@@ -742,9 +758,12 @@ class App(tk.Tk):
                 self.status.config(text=self.S("auto_fail"), fg="red")
             else:
                 messagebox.showerror("MuteNoise - Problem",
-                                     friendly_error(e))
+                                     friendly_error(e, self.lang))
             return
         self._autostart = True
+        original = rename_virtual_mic()
+        if original and not self.settings.get("virtual_mic_original"):
+            self.settings["virtual_mic_original"] = original
         # First Start ever: turn on Windows auto-start too, so next
         # PC boot MuteNoise runs hidden in tray, engine on, no window
         # and no re-selecting. Only once - if the user later unchecks
@@ -852,10 +871,38 @@ class App(tk.Tk):
                 fg="green" if vad > 0.5 else "gray")
         self._tick_id = self.after(100, self._tick)
 
+    def _start_instance_server(self):
+        """Listen for second launches and bring window to front."""
+        import socket
+        try:
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", INSTANCE_PORT))
+            srv.listen(2)
+        except OSError:
+            return False
+        self._instance_srv = srv
+
+        def serve():
+            while not self._closed:
+                try:
+                    conn, _addr = srv.accept()
+                except OSError:
+                    return
+                with conn:
+                    try:
+                        data = conn.recv(64)
+                    except OSError:
+                        data = b""
+                if data:
+                    self._cmd_q.put("open")
+        threading.Thread(target=serve, daemon=True).start()
+        return True
+
     def _close(self):
         # X button: hide to tray, keep running in background.
-        if (self.tray_icon is not None and self.tray_var.get()
-                and not self._closed):
+        if (self.running and self.tray_icon is not None
+                and self.tray_var.get() and not self._closed):
             self._save()
             self.withdraw()
             return
@@ -865,8 +912,16 @@ class App(tk.Tk):
         # Exit is an explicit OFF (unlike X = minimize to tray):
         # no background run, no Windows boot autostart, file unlocked
         # so the old app can be deleted/uninstalled.
+        restore_virtual_mic_name(
+            getattr(self, "settings", {}).get("virtual_mic_original"))
         self._turn_off_autostart()
         self._closed = True
+        srv = getattr(self, "_instance_srv", None)
+        if srv is not None:
+            try:
+                srv.close()
+            except Exception:
+                pass
         if self.tray_icon is not None:
             try:
                 self.tray_icon.stop()
@@ -886,6 +941,112 @@ class App(tk.Tk):
             self.engine.stop()
         self.destroy()
 
+
+
+# ------------------------------------------------ virtual mic naming
+# VB-CABLE's capture endpoint is "CABLE Output". Windows Sound settings
+# rename writes the endpoint name to MMDevices\Audio\Capture\{guid}\
+# Properties value {a45c254e-df1c-4efd-8020-67d146a850e0},2 . Writing
+# HKLM usually needs admin, so this is best-effort: if it fails, call
+# apps still show "CABLE Output" and the app says
+# "Mute Noise Microphone (CABLE Output)". Original name is restored
+# on Stop/Exit when we changed it.
+_MM_CAPTURE = (r"SOFTWARE\Microsoft\Windows\CurrentVersion"
+               r"\MMDevices\Audio\Capture")
+_ENDPOINT_NAME = "{a45c254e-df1c-4efd-8020-67d146a850e0},2"
+VIRTUAL_MIC_NAME = "Mute Noise Microphone"
+
+
+def _find_cable_endpoint(winreg):
+    root = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _MM_CAPTURE)
+    try:
+        i = 0
+        while True:
+            try:
+                guid = winreg.EnumKey(root, i)
+            except OSError:
+                return None, None
+            i += 1
+            try:
+                props = winreg.OpenKey(
+                    root, guid + r"\Properties", 0,
+                    winreg.KEY_READ | winreg.KEY_SET_VALUE)
+            except OSError:
+                continue
+            try:
+                for value_name in (_ENDPOINT_NAME,
+                                   "{b3f8fa53-0004-438e-9003-51a46e139bfc},6"):
+                    try:
+                        val, _t = winreg.QueryValueEx(props, value_name)
+                    except OSError:
+                        continue
+                    if "cable output" in str(val).lower() or \
+                            VIRTUAL_MIC_NAME.lower() in str(val).lower():
+                        return props, str(val)
+                winreg.CloseKey(props)
+            except Exception:
+                try:
+                    winreg.CloseKey(props)
+                except Exception:
+                    pass
+    finally:
+        winreg.CloseKey(root)
+
+
+def rename_virtual_mic():
+    """Best-effort rename CABLE Output -> Mute Noise Microphone.
+    Returns original name if changed/already ours, else None."""
+    try:
+        import winreg
+    except Exception:
+        return None
+    try:
+        props, current = _find_cable_endpoint(winreg)
+        if props is None:
+            return None
+        try:
+            if current != VIRTUAL_MIC_NAME:
+                winreg.SetValueEx(props, _ENDPOINT_NAME, 0,
+                                  winreg.REG_SZ, VIRTUAL_MIC_NAME)
+            return current
+        finally:
+            winreg.CloseKey(props)
+    except Exception:
+        return None
+
+
+def restore_virtual_mic_name(original):
+    if not original or original == VIRTUAL_MIC_NAME:
+        return False
+    try:
+        import winreg
+        props, current = _find_cable_endpoint(winreg)
+        if props is None:
+            return False
+        try:
+            winreg.SetValueEx(props, _ENDPOINT_NAME, 0,
+                              winreg.REG_SZ, original)
+            return True
+        finally:
+            winreg.CloseKey(props)
+    except Exception:
+        return False
+
+
+# ------------------------------------------------ single instance
+INSTANCE_PORT = 49321
+
+
+def notify_existing_instance():
+    """Second launch: tell the running app to show its window."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", INSTANCE_PORT),
+                                      timeout=1) as sock:
+            sock.sendall(b"open")
+        return True
+    except OSError:
+        return False
 
 def _write_error_log(exc):
     """pythonw/exe-te console nai, tai crash log file-e likho.
@@ -937,21 +1098,12 @@ def acquire_single_instance():
 
 
 def _main():
-    if not acquire_single_instance():
-        try:
-            root = tk.Tk(); root.withdraw()
-            messagebox.showinfo(
-                "MuteNoise",
-                "MuteNoise already cholche - niche tray icon-e ache.\n"
-                "Right-click tray icon > Open / Exit.\n\n"
-                "MuteNoise is already running in the system tray. "
-                "Right-click the tray icon to Open or Exit.")
-            root.destroy()
-        except Exception:
-            pass
-        return
+    if notify_existing_instance():
+        return  # running app brings its window to front
     try:
-        App(background="--background" in sys.argv).mainloop()
+        app = App(background="--background" in sys.argv)
+        app._start_instance_server()
+        app.mainloop()
     except Exception as exc:  # no console under pythonw: log + dialog
         log_path = _write_error_log(exc)
         try:
@@ -959,7 +1111,6 @@ def _main():
             root.withdraw()
             messagebox.showerror(
                 "MuteNoise",
-                "MuteNoise khulte problem hoise. setup.bat abar chalao.\n"
                 "MuteNoise could not start. Please run setup.bat again."
                 + (f"\n\nError log: {log_path}" if log_path else ""))
             root.destroy()
