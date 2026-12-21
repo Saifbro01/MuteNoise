@@ -31,6 +31,7 @@ class FakeWidget:
         self.master = master
         self.kw = dict(kw)
         self.pack_kw = None
+        self.packed = False
         self._current = -1
         self._items = {}
 
@@ -38,6 +39,10 @@ class FakeWidget:
         # Duplicate keywords via **dict raise TypeError at the call site
         # before reaching here, exactly like real tkinter pack().
         self.pack_kw = kw
+        self.packed = True
+
+    def pack_forget(self):
+        self.packed = False
 
     def config(self, **kw):
         self.kw.update(kw)
@@ -196,6 +201,39 @@ def test_app_constructs_and_selects_devices():
     assert a.out_box["values"][a.out_box.current()].startswith("CABLE Input")
     assert a.start_btn.kw["text"] == "Start"
     assert a.strength_var.get() == 90
+
+
+def test_simple_view_default_advanced_hidden():
+    a = _make_app()
+    # Simple view: big Start, strength, status; advanced hidden
+    assert a.advanced_open is False
+    assert a.advanced_frame.packed is False
+    assert a.start_btn.packed and a.start_btn.kw["text"] == "Start"
+    assert a.start_btn.kw["font"][1] >= 16  # big button
+    assert "Advanced" in a.advanced_btn.kw["text"]
+    # Auto-detected devices shown as small text
+    info = a.device_info.kw["text"]
+    assert "Hands-Free" in info and "CABLE Input" in info, info
+    # Toggle shows advanced (dropdowns/bypass/meters), toggle again hides
+    a._toggle_advanced()
+    assert a.advanced_open is True and a.advanced_frame.packed is True
+    assert a.in_box.master is a.advanced_frame
+    assert a.out_box.master is a.advanced_frame
+    assert a.in_meter.master is a.advanced_frame
+    a._toggle_advanced()
+    assert a.advanced_open is False and a.advanced_frame.packed is False
+
+
+def test_auto_select_prefers_handsfree_and_cable_over_saved():
+    a = _make_app()
+    # Old session saved Speakers/Realtek (user's screenshot case):
+    # simple view must still auto-pick Hands-Free mic + CABLE Input.
+    a.settings["input_device_name"] = "Microphone (Realtek)"
+    a.settings["output_device_name"] = "Speakers (Realtek)"
+    a._refresh()
+    assert "Hands-Free" in a.in_box["values"][a.in_box.current()]
+    assert "CABLE Input" in a.out_box["values"][a.out_box.current()]
+    assert "CABLE Input" in a.device_info.kw["text"]
 
 
 def test_start_stop_cycle():

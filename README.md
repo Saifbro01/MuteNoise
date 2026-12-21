@@ -62,11 +62,13 @@ Double-click **`setup.bat`**. It will:
 > then **restart your PC**.
 
 ### Step 3: Run MuteNoise
-Double-click **`run.bat`**, then:
-1. **Microphone:** select your real mic
-   (Bluetooth earbuds → the device with **"Hands-Free"** in its name)
-2. **Output:** select **`CABLE Input (VB-Audio Virtual Cable)`**
-3. Press **Start**. Talk — the level bars should move.
+Double-click **`run.bat`**, then just press the big **Start** button.
+MuteNoise auto-detects your mic (Bluetooth **"Hands-Free"** headset
+preferred) and sends clean voice to **`CABLE Input`** — the selected
+devices are shown in small text under the button. Adjust the strength
+slider if your voice sounds robotic (70–80%).
+Need manual device choice, bypass or level meters? Press
+**Advanced / Bistarito**.
 
 ### Step 4: Use it in your app
 In Zoom / Discord / Google Meet / Messenger settings, set the
@@ -81,18 +83,17 @@ separately because it is a driver.
 ## Troubleshooting / সমস্যা হলে
 
 - **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
-  তারপর MuteNoise-এ **Refresh** চাপ দাও।
+  তারপর MuteNoise-এ **Advanced / Bistarito** খুলে **Refresh** চাপ দাও।
 - **Voice robot-এর মতো শোনাচ্ছে:** Strength slider 70–80% করে দাও।
 - **Bluetooth mic quality খারাপ:** Hands-Free mode-এ quality এমনিতেই কম।
   Noise কমবে, কিন্তু voice studio-quality হবে না।
-- **নিজের clean voice শুনতে চাও:** Output হিসেবে headphone select করে
+- **নিজের clean voice শুনতে চাও:** **Advanced / Bistarito**-তে Output হিসেবে headphone select করে
   Start দাও (speaker ব্যবহার করলে echo হবে)।
 - **"Python paoa jay nai" / Microsoft Store khule jay:** python.org theke
   **64-bit** Python install koro, "Add python.exe to PATH" tick diye,
   tarpor `setup.bat` abar chalao. (32-bit Python-e `rnnoise.dll` cholbe na.)
 - **Mic list-e ek device bar bar:** MuteNoise ekhon WASAPI device-i
-  dekhay, tai duplicate thakbe na. Bluetooth mic-er jonno **Hands-Free**
-  lekha device-ta select koro.
+  dekhay, tai duplicate thakbe na. Bluetooth **Hands-Free** mic auto-select hoy; bodlate chaile **Advanced / Bistarito**.
 - **Hothat jore awaj (horn, door):** Steady noise (fan, rasta) bhalo kome,
   hothat awaj puropuri katbe na — RNNoise-er limitation.
 

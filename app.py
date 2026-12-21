@@ -97,8 +97,8 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("MuteNoise - Mic Noise Suppression")
-        self.geometry("480x560")
-        self.minsize(440, 520)
+        self.geometry("440x420")
+        self.minsize(420, 400)
         self._status_q = queue.Queue()
         self._tick_id = None
         self._closed = False
@@ -112,32 +112,30 @@ class App(tk.Tk):
         self.settings = load_settings()
         self.engine = LiveEngine(on_status=self._engine_status)
         self.running = False
+        self.advanced_open = False
         pad = {"padx": 14, "pady": 5}
 
-        tk.Label(self, text="MuteNoise", font=("Segoe UI", 18, "bold")).pack(pady=(12, 0))
+        # ---- Simple view (default): just Start, status, strength ----
+        # Mic (Hands-Free headset preferred) and output (CABLE Input)
+        # are auto-detected in _refresh(); manual device choice, bypass
+        # and meters live behind the Advanced toggle below.
+        tk.Label(self, text="MuteNoise", font=("Segoe UI", 20, "bold")).pack(pady=(14, 0))
         tk.Label(self, text="Mic-er noise komao, clean voice pathao").pack()
 
-        tk.Label(self, text="Microphone (tomar asol mic / your real mic):").pack(anchor="w", **pad)
-        self.in_box = ttk.Combobox(self, state="readonly")
-        self.in_box.pack(fill="x", **pad)
+        self.start_btn = tk.Button(
+            self, text="Start", width=18, height=2,
+            font=("Segoe UI", 16, "bold"), bg="#1a9e4b", fg="white",
+            activebackground="#157a39", activeforeground="white",
+            command=self._start_stop)
+        self.start_btn.pack(pady=(16, 6))
 
-        tk.Label(self, text="Output (CABLE Input select koro):").pack(anchor="w", **pad)
-        self.out_box = ttk.Combobox(self, state="readonly")
-        self.out_box.pack(fill="x", **pad)
-
-        row = tk.Frame(self)
-        row.pack(pady=6)
-        self.refresh_btn = tk.Button(row, text="Refresh", command=self._refresh)
-        self.refresh_btn.pack(side="left", padx=6)
-        self.start_btn = tk.Button(row, text="Start", width=14,
-                                   command=self._start_stop)
-        self.start_btn.pack(side="left", padx=6)
-
-        self.bypass_var = tk.BooleanVar(value=bool(self.settings["bypass"]))
-        tk.Checkbutton(
-            self, text="Bypass (noise suppression off, asol voice jabe)",
-            variable=self.bypass_var,
-            command=lambda: self._apply(save=True)).pack(anchor="w", **pad)
+        self.status = tk.Label(self, text="Bondho ache. Start chap dao.",
+                               fg="gray", wraplength=400, justify="center")
+        self.status.pack(padx=14, pady=4)
+        self.device_info = tk.Label(self, text="", fg="gray",
+                                    font=("Segoe UI", 9),
+                                    wraplength=400, justify="center")
+        self.device_info.pack(padx=14, pady=2)
 
         tk.Label(self, text="Noise komanor level / Suppression strength:").pack(anchor="w", **pad)
         self.strength_var = tk.DoubleVar(value=float(self.settings["strength"]))
@@ -150,18 +148,44 @@ class App(tk.Tk):
         tk.Label(self, text="Voice robot-er moto shonale 70-80% kore dao.",
                  fg="gray").pack(anchor="w", **pad)
 
-        tk.Label(self, text="Mic level (asol):").pack(anchor="w", **pad)
-        self.in_meter = ttk.Progressbar(self, maximum=100)
-        self.in_meter.pack(fill="x", **pad)
-        tk.Label(self, text="Clean voice level (output):").pack(anchor="w", **pad)
-        self.out_meter = ttk.Progressbar(self, maximum=100)
-        self.out_meter.pack(fill="x", **pad)
-        self.vad_label = tk.Label(self, text="Voice dhora porche: -", fg="gray")
-        self.vad_label.pack(anchor="w", **pad)
+        self.advanced_btn = tk.Button(
+            self, text="Advanced / Bistarito +", relief="flat", fg="gray",
+            command=self._toggle_advanced)
+        self.advanced_btn.pack(pady=(8, 4))
 
-        self.status = tk.Label(self, text="Bondho ache. Start chap dao.",
-                               fg="gray", wraplength=440, justify="left")
-        self.status.pack(padx=14, pady=10)
+        # ---- Advanced view (hidden until toggled) ----
+        adv = tk.Frame(self)
+        self.advanced_frame = adv
+
+        tk.Label(adv, text="Microphone (tomar asol mic / your real mic):").pack(anchor="w", **pad)
+        self.in_box = ttk.Combobox(adv, state="readonly")
+        self.in_box.pack(fill="x", **pad)
+        self.in_box.bind("<<ComboboxSelected>>",
+                         lambda _e: self._update_device_info())
+
+        tk.Label(adv, text="Output (CABLE Input select koro):").pack(anchor="w", **pad)
+        self.out_box = ttk.Combobox(adv, state="readonly")
+        self.out_box.pack(fill="x", **pad)
+        self.out_box.bind("<<ComboboxSelected>>",
+                          lambda _e: self._update_device_info())
+
+        self.refresh_btn = tk.Button(adv, text="Refresh", command=self._refresh)
+        self.refresh_btn.pack(pady=6)
+
+        self.bypass_var = tk.BooleanVar(value=bool(self.settings["bypass"]))
+        tk.Checkbutton(
+            adv, text="Bypass (noise suppression off, asol voice jabe)",
+            variable=self.bypass_var,
+            command=lambda: self._apply(save=True)).pack(anchor="w", **pad)
+
+        tk.Label(adv, text="Mic level (asol):").pack(anchor="w", **pad)
+        self.in_meter = ttk.Progressbar(adv, maximum=100)
+        self.in_meter.pack(fill="x", **pad)
+        tk.Label(adv, text="Clean voice level (output):").pack(anchor="w", **pad)
+        self.out_meter = ttk.Progressbar(adv, maximum=100)
+        self.out_meter.pack(fill="x", **pad)
+        self.vad_label = tk.Label(adv, text="Voice dhora porche: -", fg="gray")
+        self.vad_label.pack(anchor="w", **pad)
 
         self._refresh()
         if sd is None:
@@ -173,6 +197,49 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._close)
 
     # ------------------------------------------------------------ devices
+    def _toggle_advanced(self):
+        self.advanced_open = not self.advanced_open
+        if self.advanced_open:
+            self.advanced_frame.pack(fill="x")
+            self.advanced_btn.config(text="Advanced / Bistarito -")
+            self.geometry("480x700")
+            self.minsize(440, 640)
+        else:
+            self.advanced_frame.pack_forget()
+            self.advanced_btn.config(text="Advanced / Bistarito +")
+            self.geometry("440x420")
+            self.minsize(420, 400)
+
+    @staticmethod
+    def _auto_pos(devs, prefers, saved_name, avoid=None):
+        """Position of the auto-detected device.
+
+        Preferred devices win over the saved choice so the simple view
+        always starts on the Hands-Free mic / CABLE Input even if an
+        old session saved e.g. Speakers as output. Manual choice is
+        still possible in Advanced (until the next Refresh).
+        """
+        for pref in prefers:
+            for pos, (_i, name) in enumerate(devs):
+                if pref in name.lower():
+                    return pos
+        pos = match_device(devs, saved_name)
+        if pos is not None and not (avoid and avoid in devs[pos][1].lower()):
+            return pos
+        for pos, (_i, name) in enumerate(devs):
+            if not (avoid and avoid in name.lower()):
+                return pos
+        return 0 if devs else None
+
+    def _update_device_info(self):
+        try:
+            (_in_dev, in_name), (_out_dev, out_name) = self._selected()
+        except Exception:
+            self.device_info.config(text="")
+            return
+        self.device_info.config(
+            text=f"Mic: {in_name}\nOutput: {out_name}")
+
     def _refresh(self):
         if self.running:
             return
@@ -180,18 +247,18 @@ class App(tk.Tk):
         self.out_devs = list_devices("out")
         self.in_box["values"] = [n for _, n in self.in_devs]
         self.out_box["values"] = [n for _, n in self.out_devs]
-        pos = match_device(self.in_devs, self.settings["input_device_name"],
-                           prefer_substr="hands-free")
-        if pos is None and self.in_devs:
-            pos = 0
+        pos = self._auto_pos(
+            self.in_devs,
+            ("hands-free", "airpods", "airbuds", "headset"),
+            self.settings["input_device_name"], avoid="cable")
         if pos is not None:
             self.in_box.current(pos)
-        pos = match_device(self.out_devs, self.settings["output_device_name"],
-                           prefer_substr="CABLE Input")
-        if pos is None and self.out_devs:
-            pos = 0
+        pos = self._auto_pos(
+            self.out_devs, ("cable input",),
+            self.settings["output_device_name"])
         if pos is not None:
             self.out_box.current(pos)
+        self._update_device_info()
         if not self.in_devs or not self.out_devs:
             self.status.config(
                 text="Mic ba output device paoa jay nai. Device connect "
@@ -234,7 +301,10 @@ class App(tk.Tk):
 
     def _set_running_ui(self, running):
         self.running = running
-        self.start_btn.config(text="Stop" if running else "Start")
+        self.start_btn.config(
+            text="Stop" if running else "Start",
+            bg="#c0392b" if running else "#1a9e4b",
+            activebackground="#96281b" if running else "#157a39")
         state = "disabled" if running else "readonly"
         self.in_box.config(state=state)
         self.out_box.config(state=state)
