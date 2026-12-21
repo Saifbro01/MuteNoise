@@ -4,8 +4,11 @@ Mic -> RNNoise (AI) -> VB-CABLE Input (virtual mic).
 Zoom/Discord/Meet-e mic hishebe "CABLE Output" select korte hobe.
 Run: python app.py   (age README poro / read README first)
 """
+import base64
+import io
 import os
 import queue
+import re
 import sys
 import threading
 import webbrowser
@@ -32,6 +35,11 @@ except Exception as _e:  # e.g. numpy missing: show a dialog, not a traceback
     _ENGINE_ERROR = _e
 
 
+try:
+    from donate_assets import CRYPTO_QR_B64, LOGO_PNG_B64, MFS_QR_B64
+except Exception:  # old checkout without embedded assets: file fallback
+    CRYPTO_QR_B64 = LOGO_PNG_B64 = MFS_QR_B64 = None
+
 # ---------------------------------------------------------------- donate
 # Donation destination - edit here. Bangladesh: Bangla QR (bKash/Nagad/
 # Rocket/bank via MFS). World: Binance crypto QR. Manual verification
@@ -41,15 +49,18 @@ DONATE = {
     "mfs_qr": "donate-mfs-qr.jpg",
     "crypto_qr": "donate-crypto-qr.jpg",
 }
+# Embedded REAL QRs (base64 in donate_assets.py) come first: the exe
+# build has no QR files in the repo, and a placeholder QR is useless.
+DONATE_B64 = {"mfs_qr": MFS_QR_B64, "crypto_qr": CRYPTO_QR_B64}
 
 STRINGS = {
     "bn": {
         "subtitle": "মাইকের নয়েজ কমাও, পরিষ্কার ভয়েস পাঠাও",
         "start": "Start", "stop": "Stop",
         "status_off": "বন্ধ আছে। Start চাপ দাও।",
-        "status_stopped": "বন্ধ আছে।",
+        "status_stopped": "বন্ধ আছে। আবার Start না দিলে background-এও চলবে না।",
         "status_auto": "অটো-স্টার্ট হচ্ছে...",
-        "status_running": "চলছে! Zoom/Discord-এ মাইক হিসেবে 'CABLE Output' সিলেক্ট করো।",
+        "status_running": "চলছে! Zoom/Discord-এ মাইক 'CABLE Output'। X চাপলে tray-তে লুকাবে, বন্ধ হবে না — বন্ধ করতে Stop চাপো।",
         "auto_fail": "অটো-স্টার্ট হলো না। মাইক কানেক্ট করে Start চাপ দাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
         "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
@@ -81,9 +92,9 @@ STRINGS = {
         "subtitle": "Remove mic noise, send clean voice",
         "start": "Start", "stop": "Stop",
         "status_off": "Off. Press Start.",
-        "status_stopped": "Off.",
+        "status_stopped": "Off. It will not run in the background until you press Start again.",
         "status_auto": "Auto-starting...",
-        "status_running": "Running! In Zoom/Discord select 'CABLE Output' as your microphone.",
+        "status_running": "Running! Mic in Zoom/Discord: 'CABLE Output'. X minimizes to tray (not off) - press Stop to turn off.",
         "auto_fail": "Auto-start failed. Connect your mic and press Start.",
         "strength": "Noise suppression strength:",
         "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
@@ -112,6 +123,31 @@ STRINGS = {
         "win_fail": "Could not set Windows startup (Windows only).",
     },
 }
+
+
+def clean_device_name(name):
+    r"""Human-readable device name for display (raw name kept for matching).
+
+    Bluetooth drivers report names like:
+      Headset (@System32\drivers\bthhfenum.sys,#2;%1 Hands Audio%0 ;(BT SPEAKER))
+    Show instead: Headset (Bluetooth Hands-Free)
+    """
+    raw = str(name or "").strip()
+    if not raw:
+        return raw
+    low = raw.lower()
+    if "bthhfenum" in low or "bt speaker" in low or "bthenum" in low:
+        prefix = raw.split("(")[0].strip() or "Headset"
+        return f"{prefix} (Bluetooth Hands-Free)"
+    cleaned = re.sub(r"@[^()]*?\.sys[^()]*", "", raw)
+    cleaned = re.sub(r"[%#]\d+", "", cleaned)
+    cleaned = cleaned.replace(";", " ")
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ()-")
+    # Re-close a dangling parenthesis left by truncation
+    if cleaned.count("(") > cleaned.count(")"):
+        cleaned += ")"
+    return cleaned or raw
 
 
 def list_devices(kind):
@@ -202,6 +238,8 @@ class App(tk.Tk):
     def __init__(self, background=False):
         super().__init__()
         self.title("MuteNoise - Mic Noise Suppression")
+        self._window_icon = None
+        self._set_window_icon()
         self.geometry("440x470")
         self.minsize(420, 450)
         self._status_q = queue.Queue()
@@ -359,6 +397,30 @@ class App(tk.Tk):
             self.after(300, self._auto_start)
 
 
+    def _embedded_logo(self, size=None):
+        if Image is None or not LOGO_PNG_B64:
+            return None
+        try:
+            img = Image.open(io.BytesIO(base64.b64decode(LOGO_PNG_B64)))
+            img = img.convert("RGBA")
+            return img.resize(size) if size else img
+        except Exception:
+            return None
+
+    def _set_window_icon(self):
+        # Real MuteNoise logo in title bar / taskbar (embedded, so it
+        # works in the exe too - no logo file needed).
+        try:
+            if ImageTk is None:
+                return
+            img = self._embedded_logo((64, 64))
+            if img is None:
+                return
+            self._window_icon = ImageTk.PhotoImage(img)
+            self.iconphoto(True, self._window_icon)
+        except Exception:
+            pass
+
     # ------------------------------------------------------------ language
     def S(self, key):
         return STRINGS[self.lang][key]
@@ -417,9 +479,15 @@ class App(tk.Tk):
         def show(kind):
             path = self._asset_path(DONATE[kind])
             self._donate_kind = kind
-            if path and Image is not None and ImageTk is not None:
+            if Image is not None and ImageTk is not None:
                 try:
-                    img = Image.open(path)
+                    b64 = DONATE_B64.get(kind)
+                    if b64:  # real embedded QR - always available in exe
+                        img = Image.open(io.BytesIO(base64.b64decode(b64)))
+                    elif path:
+                        img = Image.open(path)
+                    else:
+                        raise FileNotFoundError(kind)
                     w, h = img.size
                     img = img.resize((300, max(1, int(h * 300 / w))))
                     self._donate_img = ImageTk.PhotoImage(img)
@@ -505,15 +573,16 @@ class App(tk.Tk):
             self.device_info.config(text="")
             return
         self.device_info.config(
-            text=f"Mic: {in_name}\nOutput: {out_name}")
+            text=f"Mic: {clean_device_name(in_name)}\n"
+                 f"Output: {clean_device_name(out_name)}")
 
     def _refresh(self):
         if self.running:
             return
         self.in_devs = list_devices("in")
         self.out_devs = list_devices("out")
-        self.in_box["values"] = [n for _, n in self.in_devs]
-        self.out_box["values"] = [n for _, n in self.out_devs]
+        self.in_box["values"] = [clean_device_name(n) for _, n in self.in_devs]
+        self.out_box["values"] = [clean_device_name(n) for _, n in self.out_devs]
         pos = self._auto_pos(
             self.in_devs,
             ("hands-free", "airpods", "airbuds", "headset"),
@@ -563,6 +632,8 @@ class App(tk.Tk):
             "bypass": bool(self.bypass_var.get()),
             "autostart": bool(self._autostart),
             "windows_startup": bool(self.win_startup_var.get()),
+            "startup_auto_enabled": bool(
+                self.settings.get("startup_auto_enabled")),
             "minimize_to_tray": bool(self.tray_var.get()),
             "language": self.lang,
         })
@@ -635,10 +706,25 @@ class App(tk.Tk):
             text=self.S("win_on") if enabled else self.S("win_off"),
             fg="gray")
 
+    def _turn_off_autostart(self):
+        """Explicit Stop/Exit = OFF, including Windows boot autostart.
+        Closing the window (X) does NOT call this - it minimizes to
+        tray and keeps running. Next Start re-enables everything."""
+        self._autostart = False
+        try:
+            self.settings["startup_auto_enabled"] = False
+        except Exception:
+            pass
+        try:
+            self.win_startup_var.set(False)
+        except Exception:
+            pass
+        self._set_windows_startup(False)
+
     def _start_stop(self, auto=False):
         if self.running:
             self.engine.stop()
-            self._autostart = False
+            self._turn_off_autostart()
             self._save()
             self._set_running_ui(False)
             self.status.config(text=self.S("status_stopped"), fg="gray")
@@ -659,6 +745,14 @@ class App(tk.Tk):
                                      friendly_error(e))
             return
         self._autostart = True
+        # First Start ever: turn on Windows auto-start too, so next
+        # PC boot MuteNoise runs hidden in tray, engine on, no window
+        # and no re-selecting. Only once - if the user later unchecks
+        # it in Advanced, that choice is respected.
+        if not self.settings.get("startup_auto_enabled"):
+            self.settings["startup_auto_enabled"] = True
+            if self._set_windows_startup(True):
+                self.win_startup_var.set(True)
         self._save()
         self._set_running_ui(True)
         self.status.config(text=self.S("status_running"), fg="green")
@@ -671,6 +765,9 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ tray
     def _tray_image(self):
+        img = self._embedded_logo((64, 64))
+        if img is not None:
+            return img
         for cand in (os.path.join(os.path.dirname(
                 os.path.abspath(__file__)), "logo.png"),
                 os.path.join(getattr(sys, "_MEIPASS", ""), "logo.png")):
@@ -765,6 +862,10 @@ class App(tk.Tk):
         self._exit_app()
 
     def _exit_app(self):
+        # Exit is an explicit OFF (unlike X = minimize to tray):
+        # no background run, no Windows boot autostart, file unlocked
+        # so the old app can be deleted/uninstalled.
+        self._turn_off_autostart()
         self._closed = True
         if self.tray_icon is not None:
             try:
@@ -795,6 +896,10 @@ def _write_error_log(exc):
     text = "".join(traceback.format_exception(
         type(exc), exc, exc.__traceback__))
     candidates = []
+    appdata = os.environ.get("APPDATA")
+    if appdata:  # never litter Downloads/Desktop next to the exe
+        candidates.append(os.path.join(
+            appdata, "MuteNoise", "mutenoise-error.log"))
     try:
         base = (os.path.dirname(sys.executable)
                 if getattr(sys, "frozen", False)
@@ -802,10 +907,6 @@ def _write_error_log(exc):
         candidates.append(os.path.join(base, "mutenoise-error.log"))
     except Exception:
         pass
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.append(os.path.join(
-            appdata, "MuteNoise", "mutenoise-error.log"))
     for path in candidates:
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -817,7 +918,38 @@ def _write_error_log(exc):
     return None
 
 
+_MUTEX_HANDLE = None
+
+
+def acquire_single_instance():
+    """Windows named mutex: second launch exits instead of stacking
+    tray icons / locking the exe so the old app cannot be deleted.
+    Returns True if this is the only instance (or non-Windows)."""
+    global _MUTEX_HANDLE
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        _MUTEX_HANDLE = kernel32.CreateMutexW(
+            None, False, "MuteNoiseSingleInstance")
+        return kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return True
+
+
 def _main():
+    if not acquire_single_instance():
+        try:
+            root = tk.Tk(); root.withdraw()
+            messagebox.showinfo(
+                "MuteNoise",
+                "MuteNoise already cholche - niche tray icon-e ache.\n"
+                "Right-click tray icon > Open / Exit.\n\n"
+                "MuteNoise is already running in the system tray. "
+                "Right-click the tray icon to Open or Exit.")
+            root.destroy()
+        except Exception:
+            pass
+        return
     try:
         App(background="--background" in sys.argv).mainloop()
     except Exception as exc:  # no console under pythonw: log + dialog

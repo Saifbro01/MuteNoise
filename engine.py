@@ -292,18 +292,28 @@ class FrameProcessor:
 
 # ---------------------------------------------------------------- settings
 def settings_path():
-    # PyInstaller onefile: __file__ is a temp dir that vanishes on exit,
-    # so keep settings next to the .exe instead.
+    r"""Always %APPDATA%\MuteNoise\mutenoise-settings.json on Windows.
+
+    Never next to the exe: users run it from Downloads/Desktop and a
+    visible settings json there is clutter (user screenshot)."""
+    base = os.environ.get("APPDATA")
+    if base:
+        return os.path.join(base, APP_NAME, SETTINGS_FILE)
+    return os.path.join(os.path.expanduser("~"), ".config",
+                        APP_NAME, SETTINGS_FILE)
+
+
+def _appdata_settings_path():
+    return settings_path()
+
+
+def _legacy_settings_path():
+    # Old versions saved next to the exe/app.py; read once to migrate.
     if getattr(sys, "frozen", False):
         here = os.path.dirname(os.path.abspath(sys.executable))
     else:
         here = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(here, SETTINGS_FILE)
-
-
-def _appdata_settings_path():
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    return os.path.join(base, APP_NAME, SETTINGS_FILE)
 
 
 DEFAULT_SETTINGS = {
@@ -313,6 +323,7 @@ DEFAULT_SETTINGS = {
     "bypass": False,
     "autostart": False,
     "windows_startup": False,
+    "startup_auto_enabled": False,
     "minimize_to_tray": True,
     "language": "bn",
     "settings_version": 2,
@@ -346,7 +357,7 @@ def _clean_settings(saved):
     if saved.get("language") in ("bn", "en"):
         data["language"] = saved["language"]
     for key in ("bypass", "autostart", "windows_startup",
-                "minimize_to_tray"):
+                "startup_auto_enabled", "minimize_to_tray"):
         if isinstance(saved.get(key), bool):
             data[key] = saved[key]
     return data
@@ -354,7 +365,7 @@ def _clean_settings(saved):
 
 def load_settings(path=None):
     candidates = [path] if path else [settings_path(),
-                                       _appdata_settings_path()]
+                                       _legacy_settings_path()]
     for cand in candidates:
         try:
             with open(cand, "r", encoding="utf-8") as f:
@@ -366,8 +377,7 @@ def load_settings(path=None):
 
 def save_settings(data, path=None):
     merged = _clean_settings(data if isinstance(data, dict) else {})
-    candidates = [path] if path else [settings_path(),
-                                       _appdata_settings_path()]
+    candidates = [path] if path else [settings_path()]
     for cand in candidates:
         try:
             os.makedirs(os.path.dirname(cand) or ".", exist_ok=True)
@@ -375,7 +385,7 @@ def save_settings(data, path=None):
                 json.dump(merged, f, indent=2, ensure_ascii=False)
             return True
         except Exception:
-            continue  # e.g. app folder read-only -> try %APPDATA%
+            continue
     return False
 
 

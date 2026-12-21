@@ -76,6 +76,9 @@ class FakeTk(FakeWidget):
     def title(self, t):
         self.kw["title"] = t
 
+    def iconphoto(self, default, image):
+        self.kw["iconphoto"] = image
+
     def geometry(self, g):
         self.kw["geometry"] = g
 
@@ -423,11 +426,13 @@ def test_donate_dialog_mfs_and_crypto_qr():
     assert a._donate_img is not None
     a.donate_mfs_btn.kw["command"]()
     assert a._donate_kind == "mfs_qr"
-    # QR assets bundled next to app
-    import os
-    here = os.path.dirname(os.path.abspath(__file__))
-    for name in ("donate-mfs-qr.jpg", "donate-crypto-qr.jpg"):
-        assert os.path.getsize(os.path.join(here, name)) > 10000, name
+    # Real QRs embedded as base64 (exe has no QR files in repo)
+    import base64
+    for kind in ("mfs_qr", "crypto_qr"):
+        raw = base64.b64decode(app_mod.DONATE_B64[kind])
+        assert len(raw) > 10000 and raw[:2] == b"\xff\xd8", kind  # JPEG
+    assert base64.b64decode(app_mod.LOGO_PNG_B64)[:8] == b"\x89PNG\r\n\x1a\n"
+    assert a.kw.get("iconphoto") is not None  # window logo set
     assert app_mod.DONATE["sponsors_url"].startswith("https://github.com/")
 
 
@@ -606,6 +611,74 @@ def test_auto_pos_never_cable_mic_and_cable_output_wins():
     pos = auto(outs, ("cable input",), "Headset (AirPods Pro 3 Hands-Free)",
                saved_first=True, force_prefers=True)
     assert "CABLE Input" in outs[pos][1]
+
+
+
+
+def test_clean_device_name_garbled_bluetooth():
+    garbled = (r"Headset (@System32\drivers\bthhfenum.sys,#2;%1 "
+               r"Hands Audio%0 ;(BT SPEAKER))")
+    assert app_mod.clean_device_name(garbled) == \
+        "Headset (Bluetooth Hands-Free)"
+    assert app_mod.clean_device_name("CABLE Input (VB-Audio Virtual Cable)") \
+        == "CABLE Input (VB-Audio Virtual Cable)"
+    assert app_mod.clean_device_name("Microphone (Realtek)") == \
+        "Microphone (Realtek)"
+    assert app_mod.clean_device_name("") == ""
+
+
+def test_settings_always_appdata():
+    import engine as engine_mod
+    old = os.environ.get("APPDATA")
+    os.environ["APPDATA"] = "/tmp/fake-appdata"
+    try:
+        assert engine_mod.settings_path() == os.path.join(
+            "/tmp/fake-appdata", "MuteNoise", "mutenoise-settings.json")
+        assert engine_mod.save_settings({"strength": 55})
+        assert engine_mod.load_settings()["strength"] == 55
+    finally:
+        if old is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = old
+
+
+
+
+def test_first_start_enables_windows_autostart_once():
+    a = _make_app()
+    calls = []
+    a._set_windows_startup = lambda en: calls.append(en) or True
+    _saved.clear()
+    a._start_stop()  # first Start ever
+    assert calls == [True] and a.win_startup_var.get() is True
+    assert _saved[-1]["windows_startup"] is True
+    assert _saved[-1]["startup_auto_enabled"] is True
+    assert _saved[-1]["autostart"] is True
+    a._start_stop()  # Stop = explicit OFF incl. Windows autostart
+    assert calls == [True, False]
+    assert a.win_startup_var.get() is False
+    assert _saved[-1]["autostart"] is False
+    assert _saved[-1]["windows_startup"] is False
+    a._start_stop()  # Start again re-enables background autostart
+    assert calls == [True, False, True]
+
+
+
+
+def test_close_x_not_off_stop_exit_off():
+    a = _make_app()
+    calls = []
+    a._set_windows_startup = lambda en: calls.append(en) or True
+    a._start_stop()
+    assert a.running
+    a._close()  # X: minimize to tray, still running, autostart kept
+    assert a.running and a.kw.get("withdrawn") is True
+    assert calls == [True]
+    a._show_window()
+    a._start_stop()  # Stop inside app: OFF
+    assert not a.running and calls == [True, False]
+    assert "background" in a.status.kw["text"]
 
 
 if __name__ == "__main__":

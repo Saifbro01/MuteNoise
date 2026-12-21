@@ -55,15 +55,35 @@ python demo_offline.py your-recording.mp3
 
 ## Install (Windows, step by step)
 
-### Option A: MuteNoise.exe — no Python needed (easiest)
-Download **`MuteNoise.exe`** from the
-[latest GitHub Release](https://github.com/Saifbro01/MuteNoise/releases).
-It is a single file with Python bundled inside — **no Python install
-needed**. You only need **VB-CABLE** (free virtual mic driver):
-download from https://vb-audio.com/Cable/ , extract, right-click
-`VBCABLE_Setup_x64.exe` → **Run as administrator**, restart your PC,
-then open `MuteNoise.exe` and press the big **Start** button.
-In Zoom/Discord/Meet, set the microphone to **`CABLE Output`**.
+### Option A: MuteNoise-Setup.exe — installer, no Python needed (easiest)
+Download **`MuteNoise-Setup.exe`** from the
+[latest GitHub Release](https://github.com/Saifbro01/MuteNoise/releases)
+and run it. It installs MuteNoise properly: **Desktop icon (logo
+shoho), Start Menu entry, optional Windows auto-start (background
+tray), and an uninstaller** — no Python install needed. A portable
+single-file **`MuteNoise.exe`** is also attached if you prefer.
+You only need **VB-CABLE** (free virtual mic driver): the installer
+checks for it and offers the official download page if missing
+(https://vb-audio.com/Cable/ — extract, right-click
+`VBCABLE_Setup_x64.exe` → **Run as administrator**, restart PC).
+Then open MuteNoise from the Desktop icon and press the big
+**Start** button. In Zoom/Discord/Meet, set the microphone to
+**`CABLE Output`**. Settings are saved in `%APPDATA%\MuteNoise\`,
+never next to the exe.
+
+> ⚠️ **Windows SmartScreen warning / "Windows protected your PC"**
+> MuteNoise is a free open-source app and is **not code-signed yet**,
+> so Windows may show this warning when you first run the installer
+> or exe. This is normal for new unsigned apps. Click
+> **More info → Run anyway** to continue.
+>
+> 🇧🇩 Bangla: MuteNoise free open-source app, ekhono code-signing
+> certificate kena hoy nai (certificate kinte taka lage), tai
+> Windows warning dekhate pare. **More info** chap diye
+> **Run anyway** chap dilei cholbe. Warning ta free-te sorano jay
+> na — code-signing certificate kena future plan.
+>
+> Only download MuteNoise from the official GitHub repo above.
 
 ### Option B: ZIP + setup.bat (Python auto-installed)
 Download this project as a ZIP and extract it anywhere
@@ -100,14 +120,26 @@ your clean voice.
 The exe is built by GitHub Actions on a Windows runner
 (`.github/workflows/build-windows.yml`): repo → **Actions** →
 **Build MuteNoise.exe (Windows)** → **Run workflow**, then download
-`MuteNoise.exe` from the run's Artifacts. Pushing a version tag
-(e.g. `v1.0.0`) also attaches the exe to a GitHub Release.
+`MuteNoise-Setup.exe` + portable `MuteNoise.exe` from the run's
+Artifacts. Pushing a version tag (e.g. `v1.0.0`) also attaches both
+to a GitHub Release.
 Or run **`build_exe.bat`** on a Windows PC to build
 `dist\MuteNoise.exe` locally (PyInstaller). Either way the exe runs
 without Python; VB-CABLE is still needed separately because it is
 a driver.
 
 ## Troubleshooting / সমস্যা হলে
+
+- **Old app delete hocche na / cannot delete MuteNoise.exe:** the app
+  is still running hidden in the system tray (bottom-right, near the
+  clock), which locks the file. **Right-click the MuteNoise tray
+  icon → Exit**, then delete/uninstall. Bangla: niche tray icon-e
+  right-click kore **Exit** dao, tarpor delete koro. The installer
+  and uninstaller also stop a running MuteNoise automatically and
+  remove the Windows auto-start entry.
+- **SmartScreen warning:** see Option A above — **More info →
+  Run anyway** (unsigned free app; signing certificate is a future,
+  paid step).
 
 - **Call-e voice jay na / majhe majhe ektu jay:** MuteNoise-e Output
   **CABLE Input** ar call app-e (Messenger/Zoom/Discord) mic
