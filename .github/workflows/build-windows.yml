@@ -23,7 +23,26 @@ jobs:
       - name: Placeholder images if missing
         shell: pwsh
         run: |
-          python -c "from PIL import Image,ImageDraw; import os,random; [exec(\"random.seed(p); im=Image.new('RGB',(600,600),(255,255,255)); d=ImageDraw.Draw(im); [d.rectangle([x,y,x+19,y+19],fill=(30,30,30)) for y in range(0,600,20) for x in range(0,600,20) if random.random()<0.42]; d.rectangle([40,210,560,390],fill=(255,255,255),outline=(0,0,0),width=4); d.text((300,300),'MuteNoise Donate - use GitHub Sponsors',fill=(0,0,0),anchor='mm'); im.save(p,quality=95)\") for p in ['donate-mfs-qr.jpg','donate-crypto-qr.jpg'] if not (os.path.exists(p) and os.path.getsize(p)>10000)]; Image.new('RGBA',(256,256),(16,24,40,255)).save('logo.png') if not os.path.exists('logo.png') else None"
+          @'
+          from PIL import Image, ImageDraw
+          import os, random
+          for p in ["donate-mfs-qr.jpg", "donate-crypto-qr.jpg"]:
+              if os.path.exists(p) and os.path.getsize(p) > 10000:
+                  continue
+              random.seed(p)
+              im = Image.new("RGB", (600, 600), (255, 255, 255))
+              d = ImageDraw.Draw(im)
+              for y in range(0, 600, 20):
+                  for x in range(0, 600, 20):
+                      if random.random() < 0.42:
+                          d.rectangle([x, y, x+19, y+19], fill=(30, 30, 30))
+              d.rectangle([40, 210, 560, 390], fill=(255, 255, 255), outline=(0, 0, 0), width=4)
+              d.text((300, 300), "MuteNoise Donate - GitHub Sponsors", fill=(0, 0, 0), anchor="mm")
+              im.save(p, quality=95)
+          if not os.path.exists("logo.png"):
+              Image.new("RGBA", (256, 256), (16, 24, 40, 255)).save("logo.png")
+          '@ | Set-Content -Encoding utf8 make_placeholders.py
+          python make_placeholders.py
       - name: Download RNNoise model
         shell: pwsh
         run: |
