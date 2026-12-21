@@ -1,0 +1,27 @@
+name: Build MuteNoise.exe
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build rnnoise.dll if missing
+        shell: pwsh
+        run: |
+          if (-not (Test-Path rnnoise.dll)) { Write-Host "rnnoise.dll missing - build from rnnoise-src"; }
+      - name: Build exe
+        run: pyinstaller --onefile --windowed --name MuteNoise --add-data "donate-mfs-qr.jpg;." --add-data "donate-crypto-qr.jpg;." --add-binary "rnnoise.dll;." app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MuteNoise-exe
+          path: dist/MuteNoise.exe
