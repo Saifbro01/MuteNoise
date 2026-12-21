@@ -8,15 +8,16 @@ import os
 import queue
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 try:
     import pystray
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageTk
 except Exception:  # tray optional: app still works without it
     pystray = None
-    Image = ImageDraw = None
+    Image = ImageDraw = ImageTk = None
 
 try:
     import sounddevice as sd
@@ -29,6 +30,88 @@ try:
 except Exception as _e:  # e.g. numpy missing: show a dialog, not a traceback
     LiveEngine = load_settings = match_device = save_settings = None
     _ENGINE_ERROR = _e
+
+
+# ---------------------------------------------------------------- donate
+# Donation destination - edit here. Bangladesh: Bangla QR (bKash/Nagad/
+# Rocket/bank via MFS). World: Binance crypto QR. Manual verification
+# only - the app never auto-verifies a donation.
+DONATE = {
+    "sponsors_url": "https://github.com/sponsors/Saifbro01",
+    "mfs_qr": "donate-mfs-qr.jpg",
+    "crypto_qr": "donate-crypto-qr.jpg",
+}
+
+STRINGS = {
+    "bn": {
+        "subtitle": "মাইকের নয়েজ কমাও, পরিষ্কার ভয়েস পাঠাও",
+        "start": "Start", "stop": "Stop",
+        "status_off": "বন্ধ আছে। Start চাপ দাও।",
+        "status_stopped": "বন্ধ আছে।",
+        "status_auto": "অটো-স্টার্ট হচ্ছে...",
+        "status_running": "চলছে! Zoom/Discord-এ মাইক হিসেবে 'CABLE Output' সিলেক্ট করো।",
+        "auto_fail": "অটো-স্টার্ট হলো না। মাইক কানেক্ট করে Start চাপ দাও।",
+        "strength": "নয়েজ কমানোর লেভেল:",
+        "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
+        "advanced": "Advanced / বিস্তারিত",
+        "mic_label": "মাইক্রোফোন (তোমার আসল মাইক):",
+        "output_label": "আউটপুট (CABLE Input সিলেক্ট করো):",
+        "refresh": "Refresh",
+        "bypass": "Bypass (নয়েজ কমানো বন্ধ, আসল ভয়েস যাবে)",
+        "win_startup": "Windows start হলে অটো চালাও (PC on হলে MuteNoise খুলবে)",
+        "tray_close": "Close চাপলে tray-তে লুকাবে (background-এ চলতে থাকবে)",
+        "mic_level": "মাইক লেভেল (আসল):",
+        "out_level": "পরিষ্কার ভয়েস লেভেল (আউটপুট):",
+        "vad": "ভয়েস ধরা পড়ছে: ", "vad_yes": "হ্যাঁ", "vad_no": "না",
+        "donate": "Donate / সাহায্য করো",
+        "donate_title": "MuteNoise-কে সাহায্য করো",
+        "donate_text": "MuteNoise ফ্রি ও ওপেন সোর্স। ভালো লাগলে যেকোনো পরিমাণ সাহায্য করতে পারো — ধন্যবাদ!",
+        "pay_mfs": "Pay With MFS (বাংলাদেশ)",
+        "pay_crypto": "Pay With Crypto (বিশ্ব)",
+        "donate_note": "QR স্ক্যান করে পেমেন্ট করো। যাচাই ম্যানুয়ালি হয়, অটো-ভেরিফাই হয় না।",
+        "sponsors": "GitHub Sponsors",
+        "close": "বন্ধ করো",
+        "no_device": "মাইক বা আউটপুট পাওয়া যায়নি। ডিভাইস কানেক্ট করে Refresh চাপ দাও।",
+        "no_cable": "CABLE Input পাওয়া যায়নি — VB-CABLE ইনস্টল করে PC রিস্টার্ট দাও (setup.bat দেখো)।",
+        "win_on": "Windows start হলে MuteNoise অটো খুলবে।",
+        "win_off": "Windows অটো-স্টার্ট বন্ধ।",
+        "win_fail": "Windows startup সেট হলো না (শুধু Windows-এ কাজ করে)।",
+    },
+    "en": {
+        "subtitle": "Remove mic noise, send clean voice",
+        "start": "Start", "stop": "Stop",
+        "status_off": "Off. Press Start.",
+        "status_stopped": "Off.",
+        "status_auto": "Auto-starting...",
+        "status_running": "Running! In Zoom/Discord select 'CABLE Output' as your microphone.",
+        "auto_fail": "Auto-start failed. Connect your mic and press Start.",
+        "strength": "Noise suppression strength:",
+        "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
+        "advanced": "Advanced",
+        "mic_label": "Microphone (your real mic):",
+        "output_label": "Output (select CABLE Input):",
+        "refresh": "Refresh",
+        "bypass": "Bypass (suppression off, raw voice passes through)",
+        "win_startup": "Start automatically with Windows (opens at PC boot)",
+        "tray_close": "Close button minimizes to tray (keeps running in background)",
+        "mic_level": "Mic level (raw):",
+        "out_level": "Clean voice level (output):",
+        "vad": "Voice detected: ", "vad_yes": "Yes", "vad_no": "No",
+        "donate": "Donate",
+        "donate_title": "Support MuteNoise",
+        "donate_text": "MuteNoise is free and open source. If it helps you, any donation is welcome — thank you!",
+        "pay_mfs": "Pay With MFS (Bangladesh)",
+        "pay_crypto": "Pay With Crypto (worldwide)",
+        "donate_note": "Scan the QR to pay. Verification is manual only, never automatic.",
+        "sponsors": "GitHub Sponsors",
+        "close": "Close",
+        "no_device": "No mic/output device found. Connect a device and press Refresh.",
+        "no_cable": "CABLE Input not found — install VB-CABLE and restart the PC (see setup.bat).",
+        "win_on": "MuteNoise will open automatically at Windows startup.",
+        "win_off": "Windows auto-start off.",
+        "win_fail": "Could not set Windows startup (Windows only).",
+    },
+}
 
 
 def list_devices(kind):
@@ -107,8 +190,8 @@ class App(tk.Tk):
     def __init__(self, background=False):
         super().__init__()
         self.title("MuteNoise - Mic Noise Suppression")
-        self.geometry("440x420")
-        self.minsize(420, 400)
+        self.geometry("440x470")
+        self.minsize(420, 450)
         self._status_q = queue.Queue()
         self._cmd_q = queue.Queue()
         self._background = background
@@ -129,6 +212,9 @@ class App(tk.Tk):
         # True after first Start (saved): relaunch auto-starts with the
         # same mic/output/strength, no selecting again. Stop clears it.
         self._autostart = bool(self.settings.get("autostart"))
+        self.lang = self.settings.get("language", "bn")
+        if self.lang not in STRINGS:
+            self.lang = "bn"
         pad = {"padx": 14, "pady": 5}
 
         # ---- Simple view (default): just Start, status, strength ----
@@ -136,7 +222,8 @@ class App(tk.Tk):
         # are auto-detected in _refresh(); manual device choice, bypass
         # and meters live behind the Advanced toggle below.
         tk.Label(self, text="MuteNoise", font=("Segoe UI", 20, "bold")).pack(pady=(14, 0))
-        tk.Label(self, text="Mic-er noise komao, clean voice pathao").pack()
+        self.subtitle_label = tk.Label(self, text="")
+        self.subtitle_label.pack()
 
         self.start_btn = tk.Button(
             self, text="Start", width=18, height=2,
@@ -145,7 +232,7 @@ class App(tk.Tk):
             command=self._start_stop)
         self.start_btn.pack(pady=(16, 6))
 
-        self.status = tk.Label(self, text="Bondho ache. Start chap dao.",
+        self.status = tk.Label(self, text="",
                                fg="gray", wraplength=400, justify="center")
         self.status.pack(padx=14, pady=4)
         self.device_info = tk.Label(self, text="", fg="gray",
@@ -153,7 +240,8 @@ class App(tk.Tk):
                                     wraplength=400, justify="center")
         self.device_info.pack(padx=14, pady=2)
 
-        tk.Label(self, text="Noise komanor level / Suppression strength:").pack(anchor="w", **pad)
+        self.strength_label = tk.Label(self, text="")
+        self.strength_label.pack(anchor="w", **pad)
         self.strength_var = tk.DoubleVar(value=float(self.settings["strength"]))
         scale = tk.Scale(self, from_=0, to=100, orient="horizontal",
                          variable=self.strength_var,
@@ -161,8 +249,19 @@ class App(tk.Tk):
         scale.pack(fill="x", **pad)
         # Save once when the slider is released, not on every tick.
         scale.bind("<ButtonRelease-1>", lambda _e: self._save())
-        tk.Label(self, text="Voice robot-er moto shonale 70-80% kore dao.",
-                 fg="gray").pack(anchor="w", **pad)
+        self.hint_label = tk.Label(self, text="", fg="gray")
+        self.hint_label.pack(anchor="w", **pad)
+
+        bottom = tk.Frame(self)
+        bottom.pack(side="bottom", fill="x", padx=14, pady=10)
+        self.donate_btn = tk.Button(
+            bottom, text="", font=("Segoe UI", 11, "bold"),
+            bg="#e91e63", fg="white", activebackground="#c2185b",
+            activeforeground="white", command=self._open_donate)
+        self.donate_btn.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        self.lang_btn = tk.Button(bottom, text="", width=10,
+                                  command=self._toggle_language)
+        self.lang_btn.pack(side="right")
 
         self.advanced_btn = tk.Button(
             self, text="Advanced / Bistarito +", relief="flat", fg="gray",
@@ -173,13 +272,15 @@ class App(tk.Tk):
         adv = tk.Frame(self)
         self.advanced_frame = adv
 
-        tk.Label(adv, text="Microphone (tomar asol mic / your real mic):").pack(anchor="w", **pad)
+        self.mic_label_w = tk.Label(adv, text="")
+        self.mic_label_w.pack(anchor="w", **pad)
         self.in_box = ttk.Combobox(adv, state="readonly")
         self.in_box.pack(fill="x", **pad)
         self.in_box.bind("<<ComboboxSelected>>",
                          lambda _e: self._update_device_info())
 
-        tk.Label(adv, text="Output (CABLE Input select koro):").pack(anchor="w", **pad)
+        self.out_label_w = tk.Label(adv, text="")
+        self.out_label_w.pack(anchor="w", **pad)
         self.out_box = ttk.Combobox(adv, state="readonly")
         self.out_box.pack(fill="x", **pad)
         self.out_box.bind("<<ComboboxSelected>>",
@@ -189,36 +290,40 @@ class App(tk.Tk):
         self.refresh_btn.pack(pady=6)
 
         self.bypass_var = tk.BooleanVar(value=bool(self.settings["bypass"]))
-        tk.Checkbutton(
-            adv, text="Bypass (noise suppression off, asol voice jabe)",
+        self.bypass_cb = tk.Checkbutton(
+            adv, text="",
             variable=self.bypass_var,
-            command=lambda: self._apply(save=True)).pack(anchor="w", **pad)
+            command=lambda: self._apply(save=True))
+        self.bypass_cb.pack(anchor="w", **pad)
 
         self.win_startup_var = tk.BooleanVar(
             value=bool(self.settings.get("windows_startup")))
-        tk.Checkbutton(
-            adv,
-            text="Windows start hole auto chalao (PC on hole MuteNoise khulbe)",
+        self.win_cb = tk.Checkbutton(
+            adv, text="",
             variable=self.win_startup_var,
-            command=self._on_windows_startup_toggle).pack(anchor="w", **pad)
+            command=self._on_windows_startup_toggle)
+        self.win_cb.pack(anchor="w", **pad)
 
         self.tray_var = tk.BooleanVar(
             value=bool(self.settings.get("minimize_to_tray", True)))
-        tk.Checkbutton(
-            adv,
-            text="Close chaple tray-te lukabe (background-e cholte thakbe)",
+        self.tray_cb = tk.Checkbutton(
+            adv, text="",
             variable=self.tray_var,
-            command=lambda: self._save()).pack(anchor="w", **pad)
+            command=lambda: self._save())
+        self.tray_cb.pack(anchor="w", **pad)
 
-        tk.Label(adv, text="Mic level (asol):").pack(anchor="w", **pad)
+        self.mic_level_label = tk.Label(adv, text="")
+        self.mic_level_label.pack(anchor="w", **pad)
         self.in_meter = ttk.Progressbar(adv, maximum=100)
         self.in_meter.pack(fill="x", **pad)
-        tk.Label(adv, text="Clean voice level (output):").pack(anchor="w", **pad)
+        self.out_level_label = tk.Label(adv, text="")
+        self.out_level_label.pack(anchor="w", **pad)
         self.out_meter = ttk.Progressbar(adv, maximum=100)
         self.out_meter.pack(fill="x", **pad)
-        self.vad_label = tk.Label(adv, text="Voice dhora porche: -", fg="gray")
+        self.vad_label = tk.Label(adv, text="", fg="gray")
         self.vad_label.pack(anchor="w", **pad)
 
+        self._apply_language()
         self._refresh()
         if sd is None:
             self.status.config(
@@ -236,22 +341,111 @@ class App(tk.Tk):
             if self.tray_icon is not None:
                 self.withdraw()
         if self._autostart and sd is not None:
-            self.status.config(text="Auto-start hocche...", fg="gray")
+            self.status.config(text=self.S("status_auto"), fg="gray")
             self.after(300, self._auto_start)
+
+
+    # ------------------------------------------------------------ language
+    def S(self, key):
+        return STRINGS[self.lang][key]
+
+    def _apply_language(self):
+        self.subtitle_label.config(text=self.S("subtitle"))
+        self.start_btn.config(
+            text=self.S("stop") if self.running else self.S("start"))
+        if not self.running:
+            self.status.config(text=self.S("status_off"), fg="gray")
+        self.strength_label.config(text=self.S("strength"))
+        self.hint_label.config(text=self.S("strength_hint"))
+        self.advanced_btn.config(
+            text=self.S("advanced") + (" -" if self.advanced_open else " +"))
+        self.mic_label_w.config(text=self.S("mic_label"))
+        self.out_label_w.config(text=self.S("output_label"))
+        self.refresh_btn.config(text=self.S("refresh"))
+        self.bypass_cb.config(text=self.S("bypass"))
+        self.win_cb.config(text=self.S("win_startup"))
+        self.tray_cb.config(text=self.S("tray_close"))
+        self.mic_level_label.config(text=self.S("mic_level"))
+        self.out_level_label.config(text=self.S("out_level"))
+        self.vad_label.config(text=self.S("vad") + "-", fg="gray")
+        self.donate_btn.config(text=self.S("donate"))
+        self.lang_btn.config(text="English" if self.lang == "bn" else "বাংলা")
+
+    def _toggle_language(self):
+        self.lang = "en" if self.lang == "bn" else "bn"
+        self._apply_language()
+        self._save()
+
+    # ------------------------------------------------------------ donate
+    @staticmethod
+    def _asset_path(name):
+        for cand in (os.path.join(os.path.dirname(
+                os.path.abspath(__file__)), name),
+                os.path.join(getattr(sys, "_MEIPASS", ""), name)):
+            if cand and os.path.exists(cand):
+                return cand
+        return None
+
+    def _open_donate(self):
+        win = tk.Toplevel(self)
+        self.donate_win = win
+        win.title(self.S("donate_title"))
+        win.geometry("380x560")
+        tk.Label(win, text=self.S("donate_title"),
+                 font=("Segoe UI", 15, "bold")).pack(pady=(12, 4))
+        tk.Label(win, text=self.S("donate_text"), wraplength=340,
+                 justify="center").pack(padx=14)
+        row = tk.Frame(win)
+        row.pack(pady=10)
+        self.donate_qr_label = tk.Label(win, text="")
+        self._donate_img = None
+
+        def show(kind):
+            path = self._asset_path(DONATE[kind])
+            self._donate_kind = kind
+            if path and Image is not None and ImageTk is not None:
+                try:
+                    img = Image.open(path)
+                    w, h = img.size
+                    img = img.resize((300, max(1, int(h * 300 / w))))
+                    self._donate_img = ImageTk.PhotoImage(img)
+                    self.donate_qr_label.config(
+                        image=self._donate_img, text="")
+                    return
+                except Exception:
+                    pass
+            self.donate_qr_label.config(image="", text=path or kind)
+
+        mfs_btn = tk.Button(row, text=self.S("pay_mfs"),
+                            command=lambda: show("mfs_qr"))
+        mfs_btn.pack(side="left", padx=4)
+        crypto_btn = tk.Button(row, text=self.S("pay_crypto"),
+                               command=lambda: show("crypto_qr"))
+        crypto_btn.pack(side="left", padx=4)
+        self.donate_mfs_btn, self.donate_crypto_btn = mfs_btn, crypto_btn
+        self.donate_qr_label.pack(padx=14)
+        tk.Label(win, text=self.S("donate_note"), fg="gray",
+                 wraplength=340, justify="center").pack(padx=14, pady=8)
+        tk.Button(win, text=self.S("sponsors"),
+                  command=lambda: webbrowser.open(
+                      DONATE["sponsors_url"])).pack(pady=2)
+        tk.Button(win, text=self.S("close"),
+                  command=win.destroy).pack(pady=6)
+        show("mfs_qr")
 
     # ------------------------------------------------------------ devices
     def _toggle_advanced(self):
         self.advanced_open = not self.advanced_open
         if self.advanced_open:
             self.advanced_frame.pack(fill="x")
-            self.advanced_btn.config(text="Advanced / Bistarito -")
-            self.geometry("480x700")
-            self.minsize(440, 640)
+            self.advanced_btn.config(text=self.S("advanced") + " -")
+            self.geometry("480x760")
+            self.minsize(440, 700)
         else:
             self.advanced_frame.pack_forget()
-            self.advanced_btn.config(text="Advanced / Bistarito +")
-            self.geometry("440x420")
-            self.minsize(420, 400)
+            self.advanced_btn.config(text=self.S("advanced") + " +")
+            self.geometry("440x470")
+            self.minsize(420, 450)
 
     @staticmethod
     def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False):
@@ -311,15 +505,11 @@ class App(tk.Tk):
             self.out_box.current(pos)
         self._update_device_info()
         if not self.in_devs or not self.out_devs:
-            self.status.config(
-                text="Mic ba output device paoa jay nai. Device connect "
-                     "kore Refresh chap dao.", fg="red")
+            self.status.config(text=self.S("no_device"), fg="red")
         elif not any("cable input" in n.lower() for _, n in self.out_devs):
-            self.status.config(
-                text="CABLE Input paoa jay nai - VB-CABLE install kore PC "
-                     "restart dao (setup.bat dekho).", fg="red")
+            self.status.config(text=self.S("no_cable"), fg="red")
         elif not self.running:
-            self.status.config(text="Bondho ache. Start chap dao.", fg="gray")
+            self.status.config(text=self.S("status_off"), fg="gray")
 
     def _selected(self):
         in_pos, out_pos = self.in_box.current(), self.out_box.current()
@@ -350,13 +540,14 @@ class App(tk.Tk):
             "autostart": bool(self._autostart),
             "windows_startup": bool(self.win_startup_var.get()),
             "minimize_to_tray": bool(self.tray_var.get()),
+            "language": self.lang,
         })
         save_settings(self.settings)
 
     def _set_running_ui(self, running):
         self.running = running
         self.start_btn.config(
-            text="Stop" if running else "Start",
+            text=self.S("stop") if running else self.S("start"),
             bg="#c0392b" if running else "#1a9e4b",
             activebackground="#96281b" if running else "#157a39")
         state = "disabled" if running else "readonly"
@@ -412,13 +603,12 @@ class App(tk.Tk):
         if not self._set_windows_startup(enabled):
             self.win_startup_var.set(not enabled)
             self.status.config(
-                text="Windows startup set hoilo na (Windows-ei kaj kore).",
+                text=self.S("win_fail"),
                 fg="red")
             return
         self._save()
         self.status.config(
-            text=("Windows start hole MuteNoise auto khulbe."
-                  if enabled else "Windows auto-start bondho."),
+            text=self.S("win_on") if enabled else self.S("win_off"),
             fg="gray")
 
     def _start_stop(self, auto=False):
@@ -427,8 +617,8 @@ class App(tk.Tk):
             self._autostart = False
             self._save()
             self._set_running_ui(False)
-            self.status.config(text="Bondho ache.", fg="gray")
-            self.vad_label.config(text="Voice dhora porche: -", fg="gray")
+            self.status.config(text=self.S("status_stopped"), fg="gray")
+            self.vad_label.config(text=self.S("vad") + "-", fg="gray")
             return
         try:
             (in_dev, in_name), (out_dev, out_name) = self._selected()
@@ -439,9 +629,7 @@ class App(tk.Tk):
                 in_name=in_name, out_name=out_name)
         except Exception as e:
             if auto:
-                self.status.config(
-                    text="Auto-start hoilo na. Mic connect kore Start "
-                         "chap dao.", fg="red")
+                self.status.config(text=self.S("auto_fail"), fg="red")
             else:
                 messagebox.showerror("MuteNoise - Problem",
                                      friendly_error(e))
@@ -449,10 +637,7 @@ class App(tk.Tk):
         self._autostart = True
         self._save()
         self._set_running_ui(True)
-        self.status.config(
-            text=f"Cholche! Mic {self.engine.in_sr}Hz -> clean -> "
-                 f"{self.engine.out_sr}Hz. Zoom/Discord-e mic hishebe "
-                 "'CABLE Output' select koro.", fg="green")
+        self.status.config(text=self.S("status_running"), fg="green")
 
     def _engine_status(self, msg, ok=True):
         # Called from the watchdog thread. Tkinter is NOT thread-safe, so
@@ -536,7 +721,8 @@ class App(tk.Tk):
         if self.running:
             vad = self.engine.vad
             self.vad_label.config(
-                text="Voice dhora porche: " + ("Hae / Yes" if vad > 0.5 else "Na / No"),
+                text=self.S("vad") + (self.S("vad_yes") if vad > 0.5
+                                      else self.S("vad_no")),
                 fg="green" if vad > 0.5 else "gray")
         self._tick_id = self.after(100, self._tick)
 

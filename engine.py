@@ -205,6 +205,7 @@ DEFAULT_SETTINGS = {
     "autostart": False,
     "windows_startup": False,
     "minimize_to_tray": True,
+    "language": "bn",
 }
 
 
@@ -221,6 +222,8 @@ def _clean_settings(saved):
         data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
+    if saved.get("language") in ("bn", "en"):
+        data["language"] = saved["language"]
     for key in ("bypass", "autostart", "windows_startup",
                 "minimize_to_tray"):
         if isinstance(saved.get(key), bool):

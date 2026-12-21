@@ -115,6 +115,7 @@ class FakeTk(FakeWidget):
 def _install_mocks():
     tk = types.ModuleType("tkinter")
     tk.Tk = FakeTk
+    tk.Toplevel = FakeTk
     for name in ("Label", "Button", "Frame", "Checkbutton", "Scale"):
         setattr(tk, name, FakeWidget)
     tk.BooleanVar = FakeVar
@@ -167,10 +168,13 @@ def _install_mocks():
     draw_mod = types.ModuleType("PIL.ImageDraw")
 
     class FakeImage:
+        size = (600, 700)
+
         def convert(self, mode):
             return self
 
         def resize(self, size):
+            self.resized = size
             return self
 
     image_mod.open = lambda path: FakeImage()
@@ -187,7 +191,15 @@ def _install_mocks():
             pass
 
     draw_mod.Draw = lambda img: FakeDraw()
-    pil.Image, pil.ImageDraw = image_mod, draw_mod
+    imagetk_mod = types.ModuleType("PIL.ImageTk")
+
+    class FakePhotoImage:
+        def __init__(self, image):
+            self.image = image
+
+    imagetk_mod.PhotoImage = FakePhotoImage
+    pil.Image, pil.ImageDraw, pil.ImageTk = image_mod, draw_mod, imagetk_mod
+    sys.modules["PIL.ImageTk"] = imagetk_mod
     sys.modules["PIL"] = pil
     sys.modules["PIL.Image"] = image_mod
     sys.modules["PIL.ImageDraw"] = draw_mod
@@ -226,7 +238,7 @@ _settings = {
     "input_device_name": "", "output_device_name": "CABLE Input",
     "strength": 90, "bypass": False,
     "autostart": False, "windows_startup": False,
-    "minimize_to_tray": True}
+    "minimize_to_tray": True, "language": "bn"}
 app_mod.load_settings = lambda: dict(_settings)
 app_mod.save_settings = lambda data: _saved.append(dict(data)) or True
 
@@ -262,7 +274,7 @@ def _make_app(**over):
         "input_device_name": "", "output_device_name": "CABLE Input",
         "strength": 90, "bypass": False,
         "autostart": False, "windows_startup": False,
-        "minimize_to_tray": True})
+        "minimize_to_tray": True, "language": "bn"})
     _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
@@ -382,6 +394,42 @@ def test_windows_startup_checkbox():
     assert a.win_startup_var.get() is True
 
 
+def test_language_toggle_bangla_english_remembered():
+    a = _make_app()
+    assert a.lang == "bn"  # default Bangla
+    assert "নয়েজ" in a.subtitle_label.kw["text"]
+    assert a.lang_btn.kw["text"] == "English"
+    _saved.clear()
+    a._toggle_language()
+    assert a.lang == "en"
+    assert a.subtitle_label.kw["text"].startswith("Remove mic noise")
+    assert a.donate_btn.kw["text"] == "Donate"
+    assert a.lang_btn.kw["text"] == "বাংলা"
+    assert _saved[-1]["language"] == "en"
+    a._toggle_language()
+    assert a.lang == "bn" and _saved[-1]["language"] == "bn"
+
+
+def test_donate_dialog_mfs_and_crypto_qr():
+    a = _make_app()
+    a._open_donate()
+    assert a.donate_win.kw["title"]  # dialog opened
+    assert a._donate_kind == "mfs_qr"  # Bangladesh first
+    assert a._donate_img is not None
+    # Switch to crypto (worldwide)
+    a.donate_crypto_btn.kw["command"]()
+    assert a._donate_kind == "crypto_qr"
+    assert a._donate_img is not None
+    a.donate_mfs_btn.kw["command"]()
+    assert a._donate_kind == "mfs_qr"
+    # QR assets bundled next to app
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    for name in ("donate-mfs-qr.jpg", "donate-crypto-qr.jpg"):
+        assert os.path.getsize(os.path.join(here, name)) > 10000, name
+    assert app_mod.DONATE["sponsors_url"].startswith("https://github.com/")
+
+
 def test_start_failure_shows_friendly_error():
     a = _make_app()
 
@@ -407,7 +455,7 @@ def test_engine_status_from_thread_via_queue():
     a._tick()
     assert "disconnect" in a.status.kw["text"]
     assert a.status.kw["fg"] == "orange"
-    assert "Hae" in a.vad_label.kw["text"]
+    assert "হ্যাঁ" in a.vad_label.kw["text"]
 
 
 def test_close_minimizes_to_tray_and_exit_stops():
@@ -491,6 +539,9 @@ def test_corrupt_settings_never_crash():
     assert clean["autostart"] is False
     assert clean["windows_startup"] is False
     assert _clean_settings({"autostart": True})["autostart"] is True
+    assert _clean_settings({})["language"] == "bn"
+    assert _clean_settings({"language": "en"})["language"] == "en"
+    assert _clean_settings({"language": "xx"})["language"] == "bn"
     assert _clean_settings({"strength": 9999})["strength"] == 100
     assert _clean_settings({"strength": -5})["strength"] == 0
     assert _clean_settings("not a dict")["strength"] == 100

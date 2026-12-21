@@ -47,7 +47,10 @@ python demo_offline.py your-recording.mp3
   and begins cleaning your mic automatically — no window shown.
   Tray icon menu: **Open / Start / Stop / Exit**. Closing the window
   (X) also minimizes to tray and keeps it running in the background
-- 🇧🇩 Simple Bangla + English interface and error messages
+- 🇧🇩 Bangla / English language toggle (bottom of the window,
+  remembered; Bangla by default)
+- ❤️ Donate button: Bangladesh via Bangla QR (bKash/Nagad/MFS),
+  worldwide via Binance crypto QR — manual verification only
 - 🔒 Fully offline — your voice never leaves your PC
 
 ## Install (Windows, step by step)
@@ -165,3 +168,18 @@ A watchdog reopens the streams automatically if the mic disconnects.
 Made in Bangladesh 🇧🇩 — for every old laptop that NVIDIA forgot.
 
 > **Note:** Binary files (`rnnoise.dll`, `logo.png`, `banner.png`, demo MP3s) are not stored in this Git repository. Use the distributed ZIP (`mutenoise-prototype.zip`) for the ready-to-run package, or build `rnnoise.dll` from source with `build_windows.bat`.
+
+
+## Donate / সাহায্য করো
+
+MuteNoise is free and open source. If it helps you:
+
+- **Bangladesh:** press **Donate** in the app → **Pay With MFS** →
+  scan the Bangla QR with bKash/Nagad/Rocket/bank app.
+- **Worldwide:** press **Donate** → **Pay With Crypto** → scan the
+  Binance QR.
+- Or via [GitHub Sponsors](https://github.com/sponsors/Saifbro01).
+
+Donations are verified manually only — the app never auto-verifies.
+Maintainers: donation QR files are `donate-mfs-qr.jpg` /
+`donate-crypto-qr.jpg`, configured in the `DONATE` dict in `app.py`.
