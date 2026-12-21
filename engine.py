@@ -202,6 +202,8 @@ DEFAULT_SETTINGS = {
     "output_device_name": "CABLE Input",
     "strength": 100,
     "bypass": False,
+    "autostart": False,
+    "windows_startup": False,
 }
 
 
@@ -218,8 +220,9 @@ def _clean_settings(saved):
         data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
-    if isinstance(saved.get("bypass"), bool):
-        data["bypass"] = saved["bypass"]
+    for key in ("bypass", "autostart", "windows_startup"):
+        if isinstance(saved.get(key), bool):
+            data[key] = saved[key]
     return data
 
 

@@ -24,23 +24,29 @@ if not defined PY (
   )
 )
 if not defined PY (
-  echo [1/4] Python paoa jay nai.
+  echo [1/4] Python paoa jay nai. Auto install korchi... ektu somoy lagbe.
   where winget >nul 2>nul
   if not errorlevel 1 (
-    echo Winget diye Python 3.12 install korchi... ektu somoy lagbe.
-    winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
-    echo.
-    echo Install shesh. Ekhon ei window bondho kore setup.bat abar chalao.
-    echo ^(Notun window-e PATH kaj korbe.^)
-    pause
-    exit /b
+    echo Winget diye Python 3.12 silent install hocche...
+    winget install -e --id Python.Python.3.12 --silent --accept-source-agreements --accept-package-agreements
   ) else (
-    echo Browser-e python.org khulchi. Python download kore install koro,
-    echo install er somoy "Add python.exe to PATH" tick dite bhulba na!
-    start https://www.python.org/downloads/
-    pause
-    exit /b
+    echo Winget nai. python.org theke Python download kore silent install korchi...
+    powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile (Join-Path $env:TEMP 'python-installer.exe')"
+    if exist "%TEMP%\python-installer.exe" "%TEMP%\python-installer.exe" /quiet InstallAllUsers=0 PrependPath=1 Include_tcltk=1 Include_pip=1
   )
+  REM --- Fresh install khuje nao (PATH ekhono update na holeo cholbe) ---
+  if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set PY="%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
+  if not defined PY if exist "%ProgramFiles%\Python312\python.exe" set PY="%ProgramFiles%\Python312\python.exe"
+)
+if not defined PY (
+  echo.
+  echo Python auto install hoilo na. Browser-e python.org khulchi.
+  echo Python download kore install koro, "Add python.exe to PATH"
+  echo tick dite bhulba na! Tarpor setup.bat abar chalao.
+  echo ^(Ba MuteNoise.exe version nao - otay Python lage na.^)
+  start https://www.python.org/downloads/
+  pause
+  exit /b
 )
 echo [1/4] Python ache: %PY%
 %PY% --version

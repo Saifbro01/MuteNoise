@@ -4,7 +4,9 @@ Mic -> RNNoise (AI) -> VB-CABLE Input (virtual mic).
 Zoom/Discord/Meet-e mic hishebe "CABLE Output" select korte hobe.
 Run: python app.py   (age README poro / read README first)
 """
+import os
 import queue
+import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -113,6 +115,9 @@ class App(tk.Tk):
         self.engine = LiveEngine(on_status=self._engine_status)
         self.running = False
         self.advanced_open = False
+        # True after first Start (saved): relaunch auto-starts with the
+        # same mic/output/strength, no selecting again. Stop clears it.
+        self._autostart = bool(self.settings.get("autostart"))
         pad = {"padx": 14, "pady": 5}
 
         # ---- Simple view (default): just Start, status, strength ----
@@ -178,6 +183,14 @@ class App(tk.Tk):
             variable=self.bypass_var,
             command=lambda: self._apply(save=True)).pack(anchor="w", **pad)
 
+        self.win_startup_var = tk.BooleanVar(
+            value=bool(self.settings.get("windows_startup")))
+        tk.Checkbutton(
+            adv,
+            text="Windows start hole auto chalao (PC on hole MuteNoise khulbe)",
+            variable=self.win_startup_var,
+            command=self._on_windows_startup_toggle).pack(anchor="w", **pad)
+
         tk.Label(adv, text="Mic level (asol):").pack(anchor="w", **pad)
         self.in_meter = ttk.Progressbar(adv, maximum=100)
         self.in_meter.pack(fill="x", **pad)
@@ -193,8 +206,13 @@ class App(tk.Tk):
                 text="sounddevice library nai. setup.bat chalao. / "
                      "Missing library - run setup.bat.", fg="red")
             self.start_btn.config(state="disabled")
+        if self.win_startup_var.get():
+            self._set_windows_startup(True)  # path bodle gele fix hoye jabe
         self._tick_id = self.after(100, self._tick)
         self.protocol("WM_DELETE_WINDOW", self._close)
+        if self._autostart and sd is not None:
+            self.status.config(text="Auto-start hocche...", fg="gray")
+            self.after(300, self._auto_start)
 
     # ------------------------------------------------------------ devices
     def _toggle_advanced(self):
@@ -211,14 +229,20 @@ class App(tk.Tk):
             self.minsize(420, 400)
 
     @staticmethod
-    def _auto_pos(devs, prefers, saved_name, avoid=None):
+    def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False):
         """Position of the auto-detected device.
 
-        Preferred devices win over the saved choice so the simple view
-        always starts on the Hands-Free mic / CABLE Input even if an
-        old session saved e.g. Speakers as output. Manual choice is
-        still possible in Advanced (until the next Refresh).
+        Normally preferred devices (Hands-Free mic / CABLE Input) win
+        over the saved choice so the simple view always starts right
+        even if an old session saved e.g. Speakers as output. But once
+        the user has pressed Start (autostart on), their last mic/output
+        is remembered exactly - saved_first - so they never have to
+        select again. Manual choice is possible in Advanced.
         """
+        if saved_first:
+            pos = match_device(devs, saved_name)
+            if pos is not None:
+                return pos
         for pref in prefers:
             for pos, (_i, name) in enumerate(devs):
                 if pref in name.lower():
@@ -250,12 +274,14 @@ class App(tk.Tk):
         pos = self._auto_pos(
             self.in_devs,
             ("hands-free", "airpods", "airbuds", "headset"),
-            self.settings["input_device_name"], avoid="cable")
+            self.settings["input_device_name"], avoid="cable",
+            saved_first=self._autostart)
         if pos is not None:
             self.in_box.current(pos)
         pos = self._auto_pos(
             self.out_devs, ("cable input",),
-            self.settings["output_device_name"])
+            self.settings["output_device_name"],
+            saved_first=self._autostart)
         if pos is not None:
             self.out_box.current(pos)
         self._update_device_info()
@@ -296,6 +322,8 @@ class App(tk.Tk):
             "output_device_name": out_name,
             "strength": int(self.strength_var.get()),
             "bypass": bool(self.bypass_var.get()),
+            "autostart": bool(self._autostart),
+            "windows_startup": bool(self.win_startup_var.get()),
         })
         save_settings(self.settings)
 
@@ -310,9 +338,68 @@ class App(tk.Tk):
         self.out_box.config(state=state)
         self.refresh_btn.config(state="disabled" if running else "normal")
 
-    def _start_stop(self):
+    def _auto_start(self):
+        if not self.running and not self._closed:
+            self._start_stop(auto=True)
+
+    @staticmethod
+    def _startup_command():
+        exe = sys.executable or "python"
+        if getattr(sys, "frozen", False):
+            return f'"{exe}"'
+        # Prefer pythonw.exe so no console window opens at login.
+        pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+        if os.path.exists(pythonw):
+            exe = pythonw
+        app_py = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "app.py")
+        return f'"{exe}" "{app_py}"'
+
+    def _set_windows_startup(self, enabled):
+        """HKCU Run key: MuteNoise khulbe Windows login-e. Windows only."""
+        try:
+            import winreg
+        except Exception:
+            return False
+        try:
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Run",
+                0, winreg.KEY_SET_VALUE)
+            try:
+                if enabled:
+                    winreg.SetValueEx(key, "MuteNoise", 0, winreg.REG_SZ,
+                                      self._startup_command())
+                else:
+                    try:
+                        winreg.DeleteValue(key, "MuteNoise")
+                    except FileNotFoundError:
+                        pass
+            finally:
+                winreg.CloseKey(key)
+            return True
+        except Exception:
+            return False
+
+    def _on_windows_startup_toggle(self):
+        enabled = bool(self.win_startup_var.get())
+        if not self._set_windows_startup(enabled):
+            self.win_startup_var.set(not enabled)
+            self.status.config(
+                text="Windows startup set hoilo na (Windows-ei kaj kore).",
+                fg="red")
+            return
+        self._save()
+        self.status.config(
+            text=("Windows start hole MuteNoise auto khulbe."
+                  if enabled else "Windows auto-start bondho."),
+            fg="gray")
+
+    def _start_stop(self, auto=False):
         if self.running:
             self.engine.stop()
+            self._autostart = False
+            self._save()
             self._set_running_ui(False)
             self.status.config(text="Bondho ache.", fg="gray")
             self.vad_label.config(text="Voice dhora porche: -", fg="gray")
@@ -325,8 +412,15 @@ class App(tk.Tk):
                 bypass=self.bypass_var.get(),
                 in_name=in_name, out_name=out_name)
         except Exception as e:
-            messagebox.showerror("MuteNoise - Problem", friendly_error(e))
+            if auto:
+                self.status.config(
+                    text="Auto-start hoilo na. Mic connect kore Start "
+                         "chap dao.", fg="red")
+            else:
+                messagebox.showerror("MuteNoise - Problem",
+                                     friendly_error(e))
             return
+        self._autostart = True
         self._save()
         self._set_running_ui(True)
         self.status.config(

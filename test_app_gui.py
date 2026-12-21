@@ -149,9 +149,11 @@ sys.modules.pop("app", None)
 import app as app_mod  # noqa: E402
 
 _saved = []
-app_mod.load_settings = lambda: {
+_settings = {
     "input_device_name": "", "output_device_name": "CABLE Input",
-    "strength": 90, "bypass": False}
+    "strength": 90, "bypass": False,
+    "autostart": False, "windows_startup": False}
+app_mod.load_settings = lambda: dict(_settings)
 app_mod.save_settings = lambda data: _saved.append(dict(data)) or True
 
 
@@ -181,7 +183,12 @@ class FakeEngine:
         self.bypass = v
 
 
-def _make_app():
+def _make_app(**over):
+    _settings.update({
+        "input_device_name": "", "output_device_name": "CABLE Input",
+        "strength": 90, "bypass": False,
+        "autostart": False, "windows_startup": False})
+    _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
     return a
@@ -250,6 +257,54 @@ def test_start_stop_cycle():
     assert not a.running and a.engine.stopped
     assert a.start_btn.kw["text"] == "Start"
     assert a.in_box.kw["state"] == "readonly"
+
+
+def test_autostart_remembers_last_devices_and_starts():
+    # Previously running with manually chosen Realtek mic + Speakers:
+    # relaunch must auto-start with exactly those, no selecting again.
+    a = _make_app(autostart=True,
+                  input_device_name="Microphone (Realtek)",
+                  output_device_name="Speakers (Realtek)", strength=70)
+    assert a.in_box["values"][a.in_box.current()] == "Microphone (Realtek)"
+    assert a.out_box["values"][a.out_box.current()] == "Speakers (Realtek)"
+    assert a.strength_var.get() == 70
+    # Auto-start scheduled via after(300, _auto_start); fire it.
+    cbs = [cb for cb in a._after.values()
+           if getattr(cb, "__name__", "") == "_auto_start"]
+    assert cbs, "auto-start not scheduled"
+    cbs[0]()
+    assert a.running and a.engine.started is not None
+    _i, _o, strength, _b, in_name, out_name = a.engine.started
+    assert in_name == "Microphone (Realtek)"
+    assert out_name == "Speakers (Realtek)"
+    assert abs(strength - 0.7) < 1e-9
+
+
+def test_start_sets_autostart_stop_clears_it():
+    a = _make_app()
+    _saved.clear()
+    a._start_stop()
+    assert _saved[-1]["autostart"] is True
+    assert "Hands-Free" in _saved[-1]["input_device_name"]
+    assert "CABLE Input" in _saved[-1]["output_device_name"]
+    a._start_stop()  # Stop
+    assert _saved[-1]["autostart"] is False
+
+
+def test_windows_startup_checkbox():
+    a = _make_app()
+    calls = []
+    a._set_windows_startup = lambda en: calls.append(en) or True
+    _saved.clear()
+    a.win_startup_var.set(True)
+    a._on_windows_startup_toggle()
+    assert calls == [True]
+    assert _saved[-1]["windows_startup"] is True
+    # Registry failure reverts the checkbox
+    a._set_windows_startup = lambda en: False
+    a.win_startup_var.set(False)
+    a._on_windows_startup_toggle()
+    assert a.win_startup_var.get() is True
 
 
 def test_start_failure_shows_friendly_error():
@@ -323,10 +378,14 @@ def test_corrupt_settings_never_crash():
     import json
     import tempfile
     bad = {"input_device_name": 123, "output_device_name": None,
-           "strength": "abc", "bypass": "yes"}
+           "strength": "abc", "bypass": "yes",
+           "autostart": "yes", "windows_startup": 1}
     clean = _clean_settings(bad)
     assert clean["input_device_name"] == ""
     assert clean["strength"] == 100 and clean["bypass"] is False
+    assert clean["autostart"] is False
+    assert clean["windows_startup"] is False
+    assert _clean_settings({"autostart": True})["autostart"] is True
     assert _clean_settings({"strength": 9999})["strength"] == 100
     assert _clean_settings({"strength": -5})["strength"] == 0
     assert _clean_settings("not a dict")["strength"] == 100

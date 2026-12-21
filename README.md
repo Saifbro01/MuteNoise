@@ -40,19 +40,29 @@ python demo_offline.py your-recording.mp3
 - 🎚️ Strength slider (dry/wet mix) + one-click Bypass
 - 📊 Input & clean-output level meters + voice detection indicator
 - 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
-- 💾 Remembers your mic/output selection and settings
+- 💾 Remembers mic/output/strength — after the first **Start** it
+  auto-starts on launch with the same settings (Stop turns that off)
+- 🪟 Optional **Windows startup** (Advanced): MuteNoise opens at login
 - 🇧🇩 Simple Bangla + English interface and error messages
 - 🔒 Fully offline — your voice never leaves your PC
 
 ## Install (Windows, step by step)
 
-### Step 1: Download
-Download this project as a ZIP and extract it anywhere
-(e.g. `C:\MuteNoise`).
+### Option A: MuteNoise.exe — no Python needed (easiest)
+Download **`MuteNoise.exe`** from the
+[latest GitHub Release](https://github.com/Saifbro01/MuteNoise/releases).
+It is a single file with Python bundled inside — **no Python install
+needed**. You only need **VB-CABLE** (free virtual mic driver):
+download from https://vb-audio.com/Cable/ , extract, right-click
+`VBCABLE_Setup_x64.exe` → **Run as administrator**, restart your PC,
+then open `MuteNoise.exe` and press the big **Start** button.
+In Zoom/Discord/Meet, set the microphone to **`CABLE Output`**.
 
-### Step 2: Run setup
-Double-click **`setup.bat`**. It will:
-1. Check Python (installs it via winget if missing)
+### Option B: ZIP + setup.bat (Python auto-installed)
+Download this project as a ZIP and extract it anywhere
+(e.g. `C:\MuteNoise`), then double-click **`setup.bat`**. It will:
+1. Check Python — if missing, **auto-download and silently install**
+   Python 3.12 (winget, or python.org installer as fallback)
 2. Install the needed libraries
 3. Check `rnnoise.dll`
 4. Guide you to install **VB-CABLE** (free virtual mic driver) if missing
@@ -75,10 +85,16 @@ In Zoom / Discord / Google Meet / Messenger settings, set the
 microphone to **`CABLE Output`**. Done — the other side now hears
 your clean voice.
 
-### Optional: single-file .exe
-Run **`build_exe.bat`** on a Windows PC to build `dist\MuteNoise.exe`
-(PyInstaller). The exe runs without Python; VB-CABLE is still needed
-separately because it is a driver.
+### Building the .exe yourself
+The exe is built by GitHub Actions on a Windows runner
+(`.github/workflows/build-windows.yml`): repo → **Actions** →
+**Build MuteNoise.exe (Windows)** → **Run workflow**, then download
+`MuteNoise.exe` from the run's Artifacts. Pushing a version tag
+(e.g. `v1.0.0`) also attaches the exe to a GitHub Release.
+Or run **`build_exe.bat`** on a Windows PC to build
+`dist\MuteNoise.exe` locally (PyInstaller). Either way the exe runs
+without Python; VB-CABLE is still needed separately because it is
+a driver.
 
 ## Troubleshooting / সমস্যা হলে
 
