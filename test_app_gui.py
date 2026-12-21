@@ -96,6 +96,18 @@ class FakeTk(FakeWidget):
     def destroy(self):
         self.destroyed = True
 
+    def withdraw(self):
+        self.kw["withdrawn"] = True
+
+    def deiconify(self):
+        self.kw["withdrawn"] = False
+
+    def lift(self):
+        self.kw["lifted"] = True
+
+    def focus_force(self):
+        self.kw["focused"] = True
+
     def mainloop(self):
         pass
 
@@ -118,6 +130,67 @@ def _install_mocks():
     sys.modules["tkinter"] = tk
     sys.modules["tkinter.messagebox"] = messagebox
     sys.modules["tkinter.ttk"] = ttk
+
+    # Fake pystray + PIL so tray code runs headless
+    pystray = types.ModuleType("pystray")
+
+    class FakeMenuItem:
+        def __init__(self, text, action, default=False):
+            self.text, self.action, self.default = text, action, default
+
+    class FakeMenu:
+        def __init__(self, *items):
+            self.items = items
+
+    class FakeIcon:
+        instances = []
+
+        def __init__(self, name, image, title, menu):
+            self.name, self.image = name, image
+            self.title, self.menu = title, menu
+            self.ran = False
+            self.stopped = False
+            FakeIcon.instances.append(self)
+
+        def run(self):
+            self.ran = True
+
+        def stop(self):
+            self.stopped = True
+
+    pystray.MenuItem, pystray.Menu, pystray.Icon = (
+        FakeMenuItem, FakeMenu, FakeIcon)
+    sys.modules["pystray"] = pystray
+
+    pil = types.ModuleType("PIL")
+    image_mod = types.ModuleType("PIL.Image")
+    draw_mod = types.ModuleType("PIL.ImageDraw")
+
+    class FakeImage:
+        def convert(self, mode):
+            return self
+
+        def resize(self, size):
+            return self
+
+    image_mod.open = lambda path: FakeImage()
+    image_mod.new = lambda *a, **k: FakeImage()
+
+    class FakeDraw:
+        def ellipse(self, *a, **k):
+            pass
+
+        def rectangle(self, *a, **k):
+            pass
+
+        def arc(self, *a, **k):
+            pass
+
+    draw_mod.Draw = lambda img: FakeDraw()
+    pil.Image, pil.ImageDraw = image_mod, draw_mod
+    sys.modules["PIL"] = pil
+    sys.modules["PIL.Image"] = image_mod
+    sys.modules["PIL.ImageDraw"] = draw_mod
 
     sd = types.ModuleType("sounddevice")
     # Windows-style duplicate listing: same devices on MME (0) and WASAPI (1)
@@ -152,7 +225,8 @@ _saved = []
 _settings = {
     "input_device_name": "", "output_device_name": "CABLE Input",
     "strength": 90, "bypass": False,
-    "autostart": False, "windows_startup": False}
+    "autostart": False, "windows_startup": False,
+    "minimize_to_tray": True}
 app_mod.load_settings = lambda: dict(_settings)
 app_mod.save_settings = lambda data: _saved.append(dict(data)) or True
 
@@ -187,7 +261,8 @@ def _make_app(**over):
     _settings.update({
         "input_device_name": "", "output_device_name": "CABLE Input",
         "strength": 90, "bypass": False,
-        "autostart": False, "windows_startup": False})
+        "autostart": False, "windows_startup": False,
+        "minimize_to_tray": True})
     _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
@@ -335,14 +410,44 @@ def test_engine_status_from_thread_via_queue():
     assert "Hae" in a.vad_label.kw["text"]
 
 
-def test_close_cancels_tick_and_stops_engine():
+def test_close_minimizes_to_tray_and_exit_stops():
     a = _make_app()
+    assert a.tray_icon is not None  # tray icon created
+    labels = [i.text(None) if callable(i.text) else i.text
+              for i in a.tray_icon.menu.items]
+    assert labels == ["Open MuteNoise", "Start", "Exit"], labels
     a._start_stop()
+    assert a.running
+    a._close()  # X button: hide to tray, keep running
+    assert a.kw.get("withdrawn") is True
+    assert not a.destroyed and not a.engine.stopped and a.running
+    # Tray Open brings window back (via command queue + tick)
+    a.tray_icon.menu.items[0].action()
+    a._tick()
+    assert a.kw.get("withdrawn") is False
+    # Tray Start/Stop toggles engine
+    a.tray_icon.menu.items[1].action()
+    a._tick()
+    assert not a.running and a.engine.stopped
+    # Tray Exit really exits
     tick_id = a._tick_id
-    a._close()
-    assert a.destroyed and a.engine.stopped
+    a.tray_icon.menu.items[2].action()
+    a._tick()
+    assert a.destroyed
     assert tick_id not in a._after
-    a._tick()  # must be a no-op after close, not raise
+    a._tick()  # must be a no-op after exit, not raise
+
+
+def test_background_boot_hidden_and_autostarts():
+    _settings.update({"autostart": False, "windows_startup": True})
+    a = app_mod.App(background=True)
+    a.engine = FakeEngine()
+    assert a.kw.get("withdrawn") is True  # hidden in tray at boot
+    cbs = [cb for cb in a._after.values()
+           if getattr(cb, "__name__", "") == "_auto_start"]
+    assert cbs, "boot auto-start not scheduled"
+    cbs[0]()
+    assert a.running and a.engine.started is not None
 
 
 def test_list_devices_fallbacks():

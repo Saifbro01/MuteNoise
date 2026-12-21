@@ -7,8 +7,16 @@ Run: python app.py   (age README poro / read README first)
 import os
 import queue
 import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
+
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+except Exception:  # tray optional: app still works without it
+    pystray = None
+    Image = ImageDraw = None
 
 try:
     import sounddevice as sd
@@ -96,12 +104,15 @@ def friendly_error(e):
 
 
 class App(tk.Tk):
-    def __init__(self):
+    def __init__(self, background=False):
         super().__init__()
         self.title("MuteNoise - Mic Noise Suppression")
         self.geometry("440x420")
         self.minsize(420, 400)
         self._status_q = queue.Queue()
+        self._cmd_q = queue.Queue()
+        self._background = background
+        self.tray_icon = None
         self._tick_id = None
         self._closed = False
         if _ENGINE_ERROR is not None:
@@ -191,6 +202,14 @@ class App(tk.Tk):
             variable=self.win_startup_var,
             command=self._on_windows_startup_toggle).pack(anchor="w", **pad)
 
+        self.tray_var = tk.BooleanVar(
+            value=bool(self.settings.get("minimize_to_tray", True)))
+        tk.Checkbutton(
+            adv,
+            text="Close chaple tray-te lukabe (background-e cholte thakbe)",
+            variable=self.tray_var,
+            command=lambda: self._save()).pack(anchor="w", **pad)
+
         tk.Label(adv, text="Mic level (asol):").pack(anchor="w", **pad)
         self.in_meter = ttk.Progressbar(adv, maximum=100)
         self.in_meter.pack(fill="x", **pad)
@@ -208,8 +227,14 @@ class App(tk.Tk):
             self.start_btn.config(state="disabled")
         if self.win_startup_var.get():
             self._set_windows_startup(True)  # path bodle gele fix hoye jabe
+        self._start_tray()
         self._tick_id = self.after(100, self._tick)
         self.protocol("WM_DELETE_WINDOW", self._close)
+        if self._background:
+            # Windows boot: hidden in tray, engine auto-starts.
+            self._autostart = True
+            if self.tray_icon is not None:
+                self.withdraw()
         if self._autostart and sd is not None:
             self.status.config(text="Auto-start hocche...", fg="gray")
             self.after(300, self._auto_start)
@@ -324,6 +349,7 @@ class App(tk.Tk):
             "bypass": bool(self.bypass_var.get()),
             "autostart": bool(self._autostart),
             "windows_startup": bool(self.win_startup_var.get()),
+            "minimize_to_tray": bool(self.tray_var.get()),
         })
         save_settings(self.settings)
 
@@ -346,14 +372,14 @@ class App(tk.Tk):
     def _startup_command():
         exe = sys.executable or "python"
         if getattr(sys, "frozen", False):
-            return f'"{exe}"'
+            return f'"{exe}" --background'
         # Prefer pythonw.exe so no console window opens at login.
         pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
         if os.path.exists(pythonw):
             exe = pythonw
         app_py = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "app.py")
-        return f'"{exe}" "{app_py}"'
+        return f'"{exe}" "{app_py}" --background'
 
     def _set_windows_startup(self, enabled):
         """HKCU Run key: MuteNoise khulbe Windows login-e. Windows only."""
@@ -434,9 +460,70 @@ class App(tk.Tk):
         # let _tick apply it on the GUI thread.
         self._status_q.put((msg, ok))
 
+    # ------------------------------------------------------------ tray
+    def _tray_image(self):
+        for cand in (os.path.join(os.path.dirname(
+                os.path.abspath(__file__)), "logo.png"),
+                os.path.join(getattr(sys, "_MEIPASS", ""), "logo.png")):
+            try:
+                if cand and os.path.exists(cand):
+                    return Image.open(cand).convert("RGBA").resize((64, 64))
+            except Exception:
+                pass
+        img = Image.new("RGBA", (64, 64), (16, 24, 40, 255))
+        d = ImageDraw.Draw(img)
+        d.ellipse((8, 8, 56, 56), fill=(26, 158, 75, 255))
+        d.rectangle((28, 18, 36, 38), fill=(255, 255, 255, 255))
+        d.arc((20, 26, 44, 50), start=0, end=180,
+              fill=(255, 255, 255, 255), width=3)
+        return img
+
+    def _start_tray(self):
+        if pystray is None:
+            return
+        try:
+            menu = pystray.Menu(
+                pystray.MenuItem("Open MuteNoise",
+                                 lambda *_a: self._cmd_q.put("open"),
+                                 default=True),
+                pystray.MenuItem(
+                    lambda _item: "Stop" if self.running else "Start",
+                    lambda *_a: self._cmd_q.put("start_stop")),
+                pystray.MenuItem("Exit",
+                                 lambda *_a: self._cmd_q.put("exit")))
+            self.tray_icon = pystray.Icon(
+                "MuteNoise", self._tray_image(), "MuteNoise", menu)
+            threading.Thread(target=self.tray_icon.run,
+                             daemon=True).start()
+        except Exception:
+            self.tray_icon = None
+
+    def _show_window(self):
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_force()
+        except Exception:
+            pass
+
+    def _handle_cmd(self, cmd):
+        if cmd == "open":
+            self._show_window()
+        elif cmd == "start_stop":
+            self._start_stop()
+        elif cmd == "exit":
+            self._exit_app()
+
     def _tick(self):
         if self._closed:
             return
+        try:
+            while True:
+                self._handle_cmd(self._cmd_q.get_nowait())
+                if self._closed:
+                    return
+        except queue.Empty:
+            pass
         try:
             while True:
                 msg, ok = self._status_q.get_nowait()
@@ -454,7 +541,22 @@ class App(tk.Tk):
         self._tick_id = self.after(100, self._tick)
 
     def _close(self):
+        # X button: hide to tray, keep running in background.
+        if (self.tray_icon is not None and self.tray_var.get()
+                and not self._closed):
+            self._save()
+            self.withdraw()
+            return
+        self._exit_app()
+
+    def _exit_app(self):
         self._closed = True
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
+            self.tray_icon = None
         if self._tick_id is not None:
             try:
                 self.after_cancel(self._tick_id)
@@ -470,4 +572,4 @@ class App(tk.Tk):
 
 
 if __name__ == "__main__":
-    App().mainloop()
+    App(background="--background" in sys.argv).mainloop()

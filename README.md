@@ -42,7 +42,11 @@ python demo_offline.py your-recording.mp3
 - 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
 - 💾 Remembers mic/output/strength — after the first **Start** it
   auto-starts on launch with the same settings (Stop turns that off)
-- 🪟 Optional **Windows startup** (Advanced): MuteNoise opens at login
+- 🪟 Optional **Windows startup** (Advanced → *Windows start hole auto
+  chalao*): at PC boot MuteNoise starts **hidden in the system tray**
+  and begins cleaning your mic automatically — no window shown.
+  Tray icon menu: **Open / Start / Stop / Exit**. Closing the window
+  (X) also minimizes to tray and keeps it running in the background
 - 🇧🇩 Simple Bangla + English interface and error messages
 - 🔒 Fully offline — your voice never leaves your PC
 

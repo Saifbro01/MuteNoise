@@ -13,7 +13,7 @@ if not exist rnnoise.dll ( echo rnnoise.dll nai! Age setup.bat / build_windows.b
 echo PyInstaller install korchi...
 %PY% -m pip install pyinstaller
 echo Exe banacchi... koyek minute lagte pare.
-%PY% -m PyInstaller --onefile --windowed --name MuteNoise --add-binary "rnnoise.dll;." --hidden-import sounddevice app.py
+%PY% -m PyInstaller --onefile --windowed --name MuteNoise --add-binary "rnnoise.dll;." --add-data "logo.png;." --hidden-import sounddevice --hidden-import pystray app.py
 if exist dist\MuteNoise.exe (
   echo.
   echo ===== Hoye geche! =====

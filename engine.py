@@ -204,6 +204,7 @@ DEFAULT_SETTINGS = {
     "bypass": False,
     "autostart": False,
     "windows_startup": False,
+    "minimize_to_tray": True,
 }
 
 
@@ -220,7 +221,8 @@ def _clean_settings(saved):
         data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
-    for key in ("bypass", "autostart", "windows_startup"):
+    for key in ("bypass", "autostart", "windows_startup",
+                "minimize_to_tray"):
         if isinstance(saved.get(key), bool):
             data[key] = saved[key]
     return data
