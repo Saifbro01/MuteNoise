@@ -6,7 +6,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from engine import (FrameProcessor, Resampler, RingBuffer, load_settings,
+from engine import (FrameProcessor, JitterBuffer, Resampler, RingBuffer,
+                    load_settings,
                     match_device, save_settings)
 from rnnoise import FRAME, SR
 
@@ -47,14 +48,18 @@ def test_frame_processor_buffers_partial_chunks():
     assert len(p.process(np.ones(100, dtype=np.float32))) == 0
     out = p.process(np.ones(FRAME, dtype=np.float32))
     assert len(out) == FRAME
-    assert np.allclose(out, 0.5)  # fake denoiser halved it
+    # fake denoiser halved it, 10% dry floor, soft limiter
+    assert np.allclose(out, np.tanh(0.55), atol=1e-6)
     assert p.vad == 0.9
 
 
 def test_bypass_and_zero_strength():
     x = np.ones(FRAME * 2, dtype=np.float32) * 0.25
     assert np.allclose(FrameProcessor(FakeDenoiser(), bypass=True).process(x), x)
-    assert np.allclose(FrameProcessor(FakeDenoiser(), strength=0).process(x), x)
+    # Strength 0 = original voice, never silence (soft limiter only).
+    out0 = FrameProcessor(FakeDenoiser(), strength=0).process(x)
+    assert np.allclose(out0, np.tanh(x), atol=1e-6)
+    assert np.max(np.abs(out0)) > 0.2
 
 
 def test_ring_buffer_wrap_underrun_overflow():
@@ -225,6 +230,111 @@ def test_live_low_latency_fallback_and_reconnect():
         t0 = _time.monotonic()
         eng.stop()
         assert _time.monotonic() - t0 < 2.0, "Stop froze during backoff"
+    finally:
+        eng.stop()
+        engine_mod.RNNoise = orig
+
+
+# ------------------------------------------------- robustness (all PCs)
+def test_all_sample_rates_to_48k_and_back():
+    for sr in (8000, 16000, 22050, 32000, 44100, 48000, 96000):
+        x = (np.sin(2 * np.pi * 440 * np.arange(sr) / sr)
+             * 0.5).astype(np.float32)
+        r = Resampler(sr, 48000)
+        chunk = max(1, sr // 50)  # 20ms callbacks
+        up = np.concatenate([r.process(x[i:i + chunk])
+                             for i in range(0, len(x), chunk)])
+        assert abs(len(up) - 48000) < 480, (sr, len(up))
+        assert np.sqrt(np.mean(up ** 2)) > 0.2, sr  # voice preserved
+        back = Resampler(48000, sr).process(up)
+        assert abs(len(back) - sr) < sr // 50 + 50, (sr, len(back))
+
+
+def test_jitter_buffer_primes_stretches_and_repriming():
+    jb = JitterBuffer(48000, target_ms=150)  # target 7200
+    assert np.all(jb.read(960) == 0)  # priming: silence, not chopped
+    jb.write(np.ones(7200, dtype=np.float32) * 0.5)
+    assert np.allclose(jb.read(960), 0.5)
+    # Drain to a short buffer: stretch instead of silence gap.
+    jb.ring.drop(jb.size - 600)
+    out = jb.read(960)
+    assert np.allclose(out, 0.5) and jb.stretches == 1
+    # Real underrun -> re-prime, then continuous again.
+    jb.read(960)
+    assert jb.underruns >= 1 and not jb.primed
+    jb.write(np.ones(8000, dtype=np.float32) * 0.25)
+    assert np.allclose(jb.read(960), 0.25)
+
+
+def test_bursty_bluetooth_input_no_chopped_voice():
+    """16k HFP delivers 100ms bursts; output asks every 20ms.
+    Old plain ring: silence gaps. Jitter buffer: continuous voice."""
+    jb = JitterBuffer(48000, target_ms=150)
+    proc = FrameProcessor(None, strength=0)
+    res = Resampler(16000, 48000)
+    voice = (np.sin(2 * np.pi * 220 * np.arange(16000 * 3) / 16000)
+             * 0.5).astype(np.float32)
+    blocks = []
+    fed = 0
+    for tick in range(150):  # 3s of 20ms output ticks
+        if tick % 5 == 0 and fed < len(voice):  # burst every 100ms
+            burst = voice[fed:fed + 1600]
+            fed += len(burst)
+            jb.write(proc.process(res.process(burst)))
+        blocks.append(jb.read(960))
+    rms = [float(np.sqrt(np.mean(b ** 2))) for b in blocks]
+    # After the ~150ms prime, almost no silent blocks while voice lasts.
+    silent = sum(1 for v in rms[15:140] if v < 0.02)
+    assert silent <= 3, (silent, rms[15:40])
+
+
+def test_agc_boosts_quiet_mic_and_dry_floor_saves_voice():
+    class ZeroDenoiser:
+        strength = 1.0
+        last_vad = 0.0
+        def process(self, x):
+            return np.zeros_like(x)
+    quiet = (np.sin(2 * np.pi * 220 * np.arange(48000) / 48000)
+             * 0.02).astype(np.float32)
+    out = FrameProcessor(FakeDenoiser(), strength=1.0).process(quiet)
+    assert np.sqrt(np.mean(out[-12000:] ** 2)) > 0.03  # AGC boosted
+    # Even if RNNoise gated everything, 10% dry voice still passes.
+    out2 = FrameProcessor(ZeroDenoiser(), strength=1.0).process(
+        np.ones(4800, dtype=np.float32) * 0.5)
+    assert np.max(np.abs(out2)) > 0.04
+
+
+def test_settings_strength_zero_migration():
+    from engine import _clean_settings
+    assert _clean_settings({"strength": 0})["strength"] == 100
+    assert _clean_settings(
+        {"strength": 0, "settings_version": 2})["strength"] == 0
+    assert _clean_settings({})["strength"] == 100
+    assert _clean_settings(
+        {"output_device_name": "CABLE Input"})["output_device_name"] \
+        == "CABLE Input"
+
+
+def test_live_stereo_right_channel_voice_both_output_channels():
+    eng, fake_sd, engine_mod, orig = _live_engine_with_fake_sd()
+    try:
+        fake_sd._devs[1]["max_input_channels"] = 2
+        fake_sd._devs[1]["default_samplerate"] = 48000
+        fake_sd.check_input_settings = lambda **kw: None
+        eng.start(1, 2, strength=0,
+                  in_name="Headset (Airbuds Hands-Free)",
+                  out_name="CABLE Input (VB-Audio Virtual Cable)")
+        assert eng.in_channels == 2 and eng.out_channels == 2
+        in_stream = [s for s in fake_sd.streams if s.kind == "in"][-1]
+        out_stream = [s for s in fake_sd.streams if s.kind == "out"][-1]
+        x = np.zeros((48000, 2), dtype=np.float32)
+        x[:, 1] = np.sin(2 * np.pi * 440 * np.arange(48000) / 48000) * 0.5
+        for i in range(0, len(x), 960):
+            in_stream.callback(x[i:i + 960], 960, None, None)
+        out = np.zeros((960, 2), dtype=np.float32)
+        out_stream.callback(out, 960, None, None)
+        assert np.max(np.abs(out[:, 0])) > 0.1  # left hears voice
+        assert np.allclose(out[:, 0], out[:, 1])  # both channels
     finally:
         eng.stop()
         engine_mod.RNNoise = orig

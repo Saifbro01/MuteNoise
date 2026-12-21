@@ -26,7 +26,7 @@ if not exist app.py (
   pause
   exit /b
 )
-%PY% -c "import numpy, sounddevice" >nul 2>nul
+%PY% -c "import numpy, sounddevice, pystray, PIL" >nul 2>nul
 if errorlevel 1 (
   echo Library nai, install korchi...
   %PY% -m pip install --disable-pip-version-check -r requirements.txt

@@ -128,6 +128,15 @@ class RingBuffer:
                 self.underruns += 1
             return out
 
+    def drop(self, n):
+        with self._lock:
+            take = min(int(n), self._size)
+            if take > 0:
+                self._read = (self._read + take) % self.capacity
+                self._size -= take
+                self.dropped += take
+            return take
+
     @property
     def size(self):
         with self._lock:
@@ -136,6 +145,80 @@ class RingBuffer:
     def clear(self):
         with self._lock:
             self._read = self._write = self._size = 0
+
+
+
+class JitterBuffer:
+    """Output-side jitter buffer between the mic clock and the cable clock.
+
+    Root cause of "voice mostly absent, occasionally bits" on Bluetooth:
+    the old code drained a plain ring buffer from the first output
+    callback, so every Bluetooth/WASAPI delivery hiccup (input arrives
+    in bursts, output asks every ~20ms) became a silence gap, and clock
+    drift between the headset and VB-CABLE emptied the buffer over time.
+
+    Fix: prime ~150ms before outputting anything, stretch a short
+    buffer instead of padding silence, re-prime after a real underrun,
+    and trim excess so latency cannot grow without bound.
+    """
+
+    def __init__(self, sample_rate, target_ms=150, capacity_s=1.0):
+        self.sr = int(sample_rate)
+        self.target = max(256, int(self.sr * target_ms / 1000))
+        self.ring = RingBuffer(max(int(self.sr * capacity_s), self.target * 2))
+        self.primed = False
+        self.underruns = 0
+        self.stretches = 0
+        self.reprimes = 0
+
+    def write(self, x):
+        self.ring.write(x)
+
+    @property
+    def size(self):
+        return self.ring.size
+
+    @property
+    def dropped(self):
+        return self.ring.dropped
+
+    def read(self, n):
+        n = int(n)
+        if not self.primed:
+            if self.ring.size < self.target:
+                return np.zeros(n, dtype=np.float32)
+            self.primed = True
+        # Latency cap / drift: if the mic clock runs fast the buffer
+        # grows forever; drop back toward target (oldest audio first).
+        excess = self.ring.size - int(self.target * 2.5)
+        if excess > 0:
+            self.ring.drop(excess)
+        if self.ring.size >= n:
+            return self.ring.read(n)
+        avail = self.ring.size
+        if avail >= max(64, n // 2):
+            # Short but usable: time-stretch what we have to fill the
+            # block instead of chopping voice with silence.
+            x = self.ring.read(avail)
+            idx = np.linspace(0, avail - 1, n)
+            base = np.floor(idx).astype(np.int64)
+            frac = (idx - base).astype(np.float32)
+            nxt = np.minimum(base + 1, avail - 1)
+            self.stretches += 1
+            return (x[base] * (1.0 - frac) + x[nxt] * frac).astype(np.float32)
+        # Real underrun (device stall/disconnect): play what is left,
+        # then re-prime so the next audio is continuous, not chopped.
+        self.underruns += 1
+        self.reprimes += 1
+        self.primed = False
+        out = np.zeros(n, dtype=np.float32)
+        if avail:
+            out[:avail] = self.ring.read(avail)
+        return out
+
+    def clear(self):
+        self.ring.clear()
+        self.primed = False
 
 
 # ---------------------------------------------------------------- processor
@@ -147,6 +230,7 @@ class FrameProcessor:
         self.strength = float(strength)
         self.bypass = bool(bypass)
         self._pending = np.zeros(0, dtype=np.float32)
+        self._gain = 1.0  # AGC: quiet Bluetooth mics get boosted
         self.vad = 0.0
         self.in_level = 0.0
         self.out_level = 0.0
@@ -162,19 +246,44 @@ class FrameProcessor:
         if len(x):
             self.in_level = max(self._rms(x), self.in_level * 0.7)
         self._pending = np.concatenate([self._pending, x])
+        # Never let a stall build up seconds of stale audio.
+        if len(self._pending) > SR // 2:
+            self._pending = self._pending[-(SR // 2):]
         n_frames = len(self._pending) // FRAME
         if n_frames == 0:
             return np.zeros(0, dtype=np.float32)
         ready = self._pending[:n_frames * FRAME]
         self._pending = self._pending[n_frames * FRAME:]
-        if self.bypass or self.denoiser is None or self.strength <= 0.001:
-            out = ready.copy()
-            if self.denoiser is not None and not self.bypass:
-                pass  # strength 0: still skip CPU work
+        if self.bypass:
+            out = ready.copy()  # true bypass: untouched original voice
         else:
-            self.denoiser.strength = self.strength
-            out = self.denoiser.process(ready)
-            self.vad = getattr(self.denoiser, "last_vad", self.vad)
+            # AGC (boost only): a quiet Hands-Free mic can sit at RMS
+            # 0.01, which RNNoise and call apps treat as near-silence.
+            # Slowly raise gain toward RMS ~0.09, max 6x, never pump
+            # up pure silence, never attenuate a loud mic.
+            rms = self._rms(ready)
+            if rms > 0.003:
+                want = min(6.0, max(1.0, 0.09 / rms))
+                # fast-ish attack, slow release, per 10ms frame chunk
+                step = 0.05 if want > self._gain else 0.005
+                self._gain += (want - self._gain) * min(1.0, step * n_frames)
+            boosted = ready * self._gain
+            if self.denoiser is None or self.strength <= 0.001:
+                # Strength 0 = original voice (boosted), NEVER silence.
+                out = boosted
+            else:
+                self.denoiser.strength = self.strength
+                wet = self.denoiser.process(boosted)
+                self.vad = getattr(self.denoiser, "last_vad", self.vad)
+                # Voice-preservation floor: keep 10% dry signal at full
+                # strength so RNNoise can never gate the voice to
+                # silence on narrowband Bluetooth audio. Noise is
+                # still ~20dB down.
+                dry = 0.10 * min(1.0, self.strength)
+                out = wet * (1.0 - dry) + boosted * dry
+        # Soft limiter instead of hard clipping (bypass stays exact).
+        if not self.bypass:
+            out = np.tanh(out)
         out = np.clip(out, -1.0, 1.0).astype(np.float32)
         if len(out):
             self.out_level = max(self._rms(out), self.out_level * 0.7)
@@ -206,6 +315,7 @@ DEFAULT_SETTINGS = {
     "windows_startup": False,
     "minimize_to_tray": True,
     "language": "bn",
+    "settings_version": 2,
 }
 
 
@@ -222,6 +332,17 @@ def _clean_settings(saved):
         data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
+    # Migration: old versions saved strength 0 from an accidental
+    # slider drag and then auto-started forever with no suppression
+    # (user screenshot: slider stuck at 0). Reset that once to 100;
+    # an intentional 0 saved by a current version is respected.
+    try:
+        version = int(saved.get("settings_version") or 1)
+    except Exception:
+        version = 1
+    if version < 2 and data["strength"] == 0:
+        data["strength"] = 100
+    data["settings_version"] = 2
     if saved.get("language") in ("bn", "en"):
         data["language"] = saved["language"]
     for key in ("bypass", "autostart", "windows_startup",
@@ -300,6 +421,10 @@ class LiveEngine:
         self._in_name = ''
         self._out_name = ''
         self._last_cb = 0.0
+        self._last_out_cb = 0.0
+        self.in_channels = 1
+        self.out_channels = 1
+        self.xruns = 0
         self._watchdog = None
         self._lock = threading.Lock()
         self.reconnects = 0
@@ -308,7 +433,24 @@ class LiveEngine:
 
     # -- device helpers -------------------------------------------------
     @staticmethod
-    def _device_sr(sd, index, kind):
+    def _device_channels(sd, index, kind):
+        """Channels to open: stereo when the device offers it.
+
+        VB-CABLE Input is a stereo device; opening it mono under
+        WASAPI can land the voice on one channel only, and some call
+        apps then hear near-silence. Likewise a stereo mic may carry
+        voice on one channel only. Open up to 2 channels both ways
+        and mix/duplicate in the callbacks."""
+        try:
+            info = sd.query_devices(index)
+            key = ("max_input_channels" if kind == "in"
+                   else "max_output_channels")
+            return max(1, min(2, int(info.get(key) or 1)))
+        except Exception:
+            return 1
+
+    @classmethod
+    def _device_sr(cls, sd, index, kind, channels=1):
         """Pick a sample rate the device actually accepts. WASAPI shared
         mode only accepts the rate set in Windows Sound settings, which
         is the device default; Bluetooth HFP is often 16kHz. If the
@@ -324,24 +466,27 @@ class LiveEngine:
                         else "check_output_settings", None)
         if check is None:
             return default
-        for sr in dict.fromkeys([default, SR, 44100, 32000, 16000,
-                                 22050, 8000]):
-            try:
-                check(device=index, samplerate=sr, channels=1,
-                      dtype="float32")
-                return sr
-            except Exception:
-                continue
+        for sr in dict.fromkeys([default, SR, 44100, 32000, 24000,
+                                 16000, 22050, 11025, 8000, 96000]):
+            for ch in dict.fromkeys([channels, 1]):
+                try:
+                    check(device=index, samplerate=sr, channels=ch,
+                          dtype="float32")
+                    return sr
+                except Exception:
+                    continue
         return default  # let stream open raise the real error
 
     def _open_streams(self, sd, in_dev, out_dev):
-        self.in_sr = self._device_sr(sd, in_dev, "in")
-        self.out_sr = self._device_sr(sd, out_dev, "out")
+        self.in_channels = self._device_channels(sd, in_dev, "in")
+        self.out_channels = self._device_channels(sd, out_dev, "out")
+        self.in_sr = self._device_sr(sd, in_dev, "in", self.in_channels)
+        self.out_sr = self._device_sr(sd, out_dev, "out", self.out_channels)
         in_res = Resampler(self.in_sr, SR)
         out_res = Resampler(SR, self.out_sr)
-        # ~0.5s of output audio; small enough for low delay, big enough
-        # to absorb Bluetooth jitter.
-        self.ring = RingBuffer(max(self.out_sr // 2, 4096))
+        # Jitter buffer (~150ms prime) absorbs Bluetooth burst delivery
+        # and headset/cable clock drift; see JitterBuffer docstring.
+        self.ring = JitterBuffer(self.out_sr, target_ms=150)
         proc = self.processor
         ring = self.ring
 
@@ -349,8 +494,21 @@ class LiveEngine:
             # An exception inside a PortAudio callback can kill the
             # stream silently; never let one escape.
             self._last_cb = time.monotonic()
+            if status:
+                self.xruns += 1
             try:
-                x = np.asarray(indata[:, 0], dtype=np.float32)
+                data = np.asarray(indata, dtype=np.float32)
+                if data.ndim == 1:
+                    x = data
+                elif data.shape[1] == 1:
+                    x = data[:, 0]
+                else:
+                    # Voice may live on one channel only (headsets):
+                    # take the louder channel instead of averaging
+                    # it down with a silent one.
+                    rms = np.sqrt(np.mean(data.astype(np.float64) ** 2,
+                                          axis=0))
+                    x = data[:, int(np.argmax(rms))]
                 y48 = proc.process(in_res.process(x))
                 if len(y48):
                     ring.write(out_res.process(y48))
@@ -358,8 +516,18 @@ class LiveEngine:
                 self.callback_errors += 1
 
         def out_cb(outdata, frames, time_info, status):
+            self._last_out_cb = time.monotonic()
+            if status:
+                self.xruns += 1
             try:
-                outdata[:, 0] = ring.read(frames)
+                mono = ring.read(frames)
+                if outdata.ndim == 1:
+                    outdata[:] = mono
+                else:
+                    # Duplicate to every channel (stereo CABLE Input):
+                    # call apps must hear voice on both channels.
+                    for ch in range(outdata.shape[1]):
+                        outdata[:, ch] = mono
             except Exception:
                 self.callback_errors += 1
                 try:
@@ -367,14 +535,25 @@ class LiveEngine:
                 except Exception:
                     pass
 
-        # ~20ms blocks at native rate. Some drivers (Bluetooth, VB-CABLE
-        # on some PCs) reject low-latency/fixed-blocksize opens, so fall
-        # back to driver defaults instead of failing Start.
+        # Attempt order matters on real Windows PCs:
+        # 1) ~80ms latency, 20ms blocks: stable for Bluetooth HFP +
+        #    VB-CABLE (the old "low" latency opened fine but delivered
+        #    bursty audio -> chopped voice in calls).
+        # 2) low latency, 3) driver defaults, 4) mono fallback for
+        #    drivers that reject stereo opens (some MME/WDM-KS).
         attempts = [
-            {"latency": "low",
+            {"latency": 0.08, "in_ch": self.in_channels,
+             "out_ch": self.out_channels,
              "in_block": max(128, int(self.in_sr * 0.02)),
              "out_block": max(128, int(self.out_sr * 0.02))},
-            {"latency": None, "in_block": 0, "out_block": 0},
+            {"latency": "low", "in_ch": self.in_channels,
+             "out_ch": self.out_channels,
+             "in_block": max(128, int(self.in_sr * 0.02)),
+             "out_block": max(128, int(self.out_sr * 0.02))},
+            {"latency": None, "in_ch": self.in_channels,
+             "out_ch": self.out_channels, "in_block": 0, "out_block": 0},
+            {"latency": None, "in_ch": 1, "out_ch": 1,
+             "in_block": 0, "out_block": 0},
         ]
         last_err = None
         for att in attempts:
@@ -382,14 +561,16 @@ class LiveEngine:
                 kw = {} if att["latency"] is None else {"latency": att["latency"]}
                 self.in_stream = sd.InputStream(
                     samplerate=self.in_sr, blocksize=att["in_block"],
-                    dtype="float32", channels=1, device=in_dev,
+                    dtype="float32", channels=att["in_ch"], device=in_dev,
                     callback=in_cb, **kw)
                 self.out_stream = sd.OutputStream(
                     samplerate=self.out_sr, blocksize=att["out_block"],
-                    dtype="float32", channels=1, device=out_dev,
+                    dtype="float32", channels=att["out_ch"], device=out_dev,
                     callback=out_cb, **kw)
                 self.out_stream.start()
                 self.in_stream.start()
+                self.in_channels = att["in_ch"]
+                self.out_channels = att["out_ch"]
                 break
             except Exception as e:
                 last_err = e
@@ -397,6 +578,7 @@ class LiveEngine:
         else:
             raise last_err
         self._last_cb = time.monotonic()
+        self._last_out_cb = self._last_cb
 
     def _close_streams(self):
         for s in (self.in_stream, self.out_stream):
@@ -491,8 +673,12 @@ class LiveEngine:
             if not self._want_run or gen != self._generation:
                 return
             try:
+                now = time.monotonic()
                 alive = (self.in_stream is not None and self.in_stream.active
-                         and time.monotonic() - self._last_cb < 2.5)
+                         and self.out_stream is not None
+                         and self.out_stream.active
+                         and now - self._last_cb < 2.5
+                         and now - self._last_out_cb < 2.5)
             except Exception:
                 alive = False
             if alive:

@@ -347,13 +347,14 @@ def test_start_stop_cycle():
 
 
 def test_autostart_remembers_last_devices_and_starts():
-    # Previously running with manually chosen Realtek mic + Speakers:
-    # relaunch must auto-start with exactly those, no selecting again.
+    # Previously running with Realtek mic + Speakers output (early
+    # test): mic is remembered, but output must switch to CABLE Input
+    # or call apps never hear the voice (live bug 2026-12-21).
     a = _make_app(autostart=True,
                   input_device_name="Microphone (Realtek)",
                   output_device_name="Speakers (Realtek)", strength=70)
     assert a.in_box["values"][a.in_box.current()] == "Microphone (Realtek)"
-    assert a.out_box["values"][a.out_box.current()] == "Speakers (Realtek)"
+    assert "CABLE Input" in a.out_box["values"][a.out_box.current()]
     assert a.strength_var.get() == 70
     # Auto-start scheduled via after(300, _auto_start); fire it.
     cbs = [cb for cb in a._after.values()
@@ -363,7 +364,7 @@ def test_autostart_remembers_last_devices_and_starts():
     assert a.running and a.engine.started is not None
     _i, _o, strength, _b, in_name, out_name = a.engine.started
     assert in_name == "Microphone (Realtek)"
-    assert out_name == "Speakers (Realtek)"
+    assert "CABLE Input" in out_name
     assert abs(strength - 0.7) < 1e-9
 
 
@@ -543,7 +544,9 @@ def test_corrupt_settings_never_crash():
     assert _clean_settings({"language": "en"})["language"] == "en"
     assert _clean_settings({"language": "xx"})["language"] == "bn"
     assert _clean_settings({"strength": 9999})["strength"] == 100
-    assert _clean_settings({"strength": -5})["strength"] == 0
+    # old-version 0/negative migrates to 100 (stuck-slider fix)
+    assert _clean_settings({"strength": -5})["strength"] == 100
+    assert _clean_settings({"strength": 0, "settings_version": 2})["strength"] == 0
     assert _clean_settings("not a dict")["strength"] == 100
     with tempfile.NamedTemporaryFile("w", suffix=".json",
                                      delete=False) as f:
@@ -589,6 +592,20 @@ def test_no_console_launchers_and_error_log():
         with open(path, encoding="utf-8") as f:
             assert "boom-test" in f.read()
         os.remove(path)
+
+
+def test_auto_pos_never_cable_mic_and_cable_output_wins():
+    auto = app_mod.App._auto_pos
+    mics = [(1, "CABLE Output (VB-Audio Virtual Cable)"),
+            (2, "Headset (AirPods Pro 3 Hands-Free)")]
+    pos = auto(mics, ("hands-free",), "CABLE Output (VB-Audio Virtual Cable)",
+               avoid="cable", saved_first=True)
+    assert "Hands-Free" in mics[pos][1]
+    outs = [(3, "Headset (AirPods Pro 3 Hands-Free)"),
+            (4, "CABLE Input (VB-Audio Virtual Cable)")]
+    pos = auto(outs, ("cable input",), "Headset (AirPods Pro 3 Hands-Free)",
+               saved_first=True, force_prefers=True)
+    assert "CABLE Input" in outs[pos][1]
 
 
 if __name__ == "__main__":

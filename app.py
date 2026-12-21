@@ -145,7 +145,19 @@ def list_devices(kind):
                     wasapi_devs.append((i, str(d["name"])))
         except Exception:
             continue
-    return wasapi_devs or all_devs
+    if not wasapi_devs:
+        return all_devs
+    # WASAPI first, but keep devices that only exist on another host
+    # API (some USB/Bluetooth drivers): a missing mic is worse than a
+    # slightly longer list. Skip near-duplicates of WASAPI entries.
+    merged = list(wasapi_devs)
+    wasapi_names = [n.lower() for _i, n in wasapi_devs]
+    for idx, name in all_devs:
+        low = name.lower()
+        if any(low in w or w in low for w in wasapi_names):
+            continue
+        merged.append((idx, name))
+    return merged
 
 
 def friendly_error(e):
@@ -251,6 +263,8 @@ class App(tk.Tk):
         scale.bind("<ButtonRelease-1>", lambda _e: self._save())
         self.hint_label = tk.Label(self, text="", fg="gray")
         self.hint_label.pack(anchor="w", **pad)
+        self.simple_meter = ttk.Progressbar(self, maximum=100)
+        self.simple_meter.pack(fill="x", padx=14, pady=(2, 6))
 
         bottom = tk.Frame(self)
         bottom.pack(side="bottom", fill="x", padx=14, pady=10)
@@ -448,7 +462,8 @@ class App(tk.Tk):
             self.minsize(420, 450)
 
     @staticmethod
-    def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False):
+    def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False,
+                  force_prefers=False):
         """Position of the auto-detected device.
 
         Normally preferred devices (Hands-Free mic / CABLE Input) win
@@ -460,8 +475,17 @@ class App(tk.Tk):
         """
         if saved_first:
             pos = match_device(devs, saved_name)
-            if pos is not None:
-                return pos
+            if pos is not None and not (
+                    avoid and avoid in devs[pos][1].lower()):
+                # For output, a saved non-CABLE device (Speakers /
+                # Headset from an early test) must not override
+                # CABLE Input forever: call apps listen to CABLE
+                # Output, so voice would never reach the call.
+                if not force_prefers or not prefers or any(
+                        pref in devs[pos][1].lower() for pref in prefers) \
+                        or not any(pref in n.lower()
+                                   for pref in prefers for _i, n in devs):
+                    return pos
         for pref in prefers:
             for pos, (_i, name) in enumerate(devs):
                 if pref in name.lower():
@@ -500,7 +524,7 @@ class App(tk.Tk):
         pos = self._auto_pos(
             self.out_devs, ("cable input",),
             self.settings["output_device_name"],
-            saved_first=self._autostart)
+            saved_first=self._autostart, force_prefers=True)
         if pos is not None:
             self.out_box.current(pos)
         self._update_device_info()
@@ -717,6 +741,11 @@ class App(tk.Tk):
         except queue.Empty:
             pass
         self.in_meter["value"] = min(100, self.engine.in_level * 300)
+        try:
+            self.simple_meter["value"] = min(
+                100, self.engine.out_level * 300)
+        except Exception:
+            pass
         self.out_meter["value"] = min(100, self.engine.out_level * 300)
         if self.running:
             vad = self.engine.vad

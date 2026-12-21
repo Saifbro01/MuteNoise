@@ -109,6 +109,14 @@ a driver.
 
 ## Troubleshooting / সমস্যা হলে
 
+- **Call-e voice jay na / majhe majhe ektu jay:** MuteNoise-e Output
+  **CABLE Input** ar call app-e (Messenger/Zoom/Discord) mic
+  **CABLE Output** thakte hobe — ulta hole voice jabe na. Strength
+  slider 100 rakho, kotha bolar somoy niche level meter norche kina
+  dekho. Meter na norle mic select vul (Advanced-e Hands-Free mic dao).
+  / Voice not reaching the call: output must be CABLE Input here and
+  microphone CABLE Output in the call app; watch the level meter.
+
 - **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
   তারপর MuteNoise-এ **Advanced / Bistarito** খুলে **Refresh** চাপ দাও।
 - **Voice robot-এর মতো শোনাচ্ছে:** Strength slider 70–80% করে দাও।
@@ -129,7 +137,10 @@ a driver.
 Mic audio (any sample rate) is resampled to 48 kHz, processed in
 480-sample (10 ms) frames by RNNoise, mixed with the dry signal
 according to the strength slider, resampled to the output rate and
-sent to VB-CABLE Input through a jitter-absorbing ring buffer.
+sent to VB-CABLE Input (both stereo channels) through a ~150ms
+jitter buffer that absorbs Bluetooth burst delivery and clock drift.
+Quiet mics are auto-boosted (AGC) and 10% dry voice is always kept
+at full strength so speech can never be gated to silence.
 A watchdog reopens the streams automatically if the mic disconnects.
 
 ## Project files
