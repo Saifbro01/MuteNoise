@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+mutenoise-settings.json
+.test-settings.json
+dist/
+build/
+*.spec
+# boro model source file (75MB) repo-te na; build_windows.bat download kore nibe
+rnnoise-src/src/rnnoise_data.c
+rnnoise-src/src/rnnoise_data_little.c
+lib/*.so

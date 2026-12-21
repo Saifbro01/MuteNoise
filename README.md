@@ -1,0 +1,139 @@
+# MuteNoise
+
+![MuteNoise banner](banner.png)
+
+**Mic noise off. Voice clear. — যেকোনো Windows PC-তে, GPU ছাড়াই।**
+
+MuteNoise removes background noise (fan, traffic, people talking nearby)
+from your microphone in real time, so the other side hears only your voice.
+Like NVIDIA Broadcast — but it runs on **any Windows PC or laptop**, even
+old ones, because it uses the lightweight RNNoise AI model on CPU.
+No RTX GPU, no subscription, no cloud: everything runs on your own PC.
+
+> এটা headphone-এর ANC না। ANC হলো তুমি যা শোনো সেটা কমানো।
+> MuteNoise হলো **তোমার mic দিয়ে অপর পাশে যা যায়** সেটা পরিষ্কার করা।
+
+```
+[Airbuds / any mic] -> [MuteNoise: AI noise removal] -> [Virtual mic] -> [Zoom / Discord / Meet / Messenger]
+```
+
+## Demo
+
+Synthetic demo (TTS voice + fan/traffic noise mixed in, then cleaned):
+
+- Before (noisy): `noise-demo-before.mp3`
+- After (clean): `noise-demo-after.mp3`
+
+In our test, noise between words dropped by about **25 dB**, using only
+~5% of one CPU core. Try it on your own recording:
+
+```
+python demo_offline.py your-recording.mp3
+```
+
+## Features
+
+- 🎙️ Real-time AI noise suppression (RNNoise, ~10 ms delay)
+- 💻 Runs on old/low-end laptops — CPU only, no GPU needed
+- 🎧 Works with Bluetooth earbuds, headset, USB or built-in mic
+  (16 kHz / 44.1 kHz / 48 kHz mics are auto-resampled)
+- 🎚️ Strength slider (dry/wet mix) + one-click Bypass
+- 📊 Input & clean-output level meters + voice detection indicator
+- 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
+- 💾 Remembers your mic/output selection and settings
+- 🇧🇩 Simple Bangla + English interface and error messages
+- 🔒 Fully offline — your voice never leaves your PC
+
+## Install (Windows, step by step)
+
+### Step 1: Download
+Download this project as a ZIP and extract it anywhere
+(e.g. `C:\MuteNoise`).
+
+### Step 2: Run setup
+Double-click **`setup.bat`**. It will:
+1. Check Python (installs it via winget if missing)
+2. Install the needed libraries
+3. Check `rnnoise.dll`
+4. Guide you to install **VB-CABLE** (free virtual mic driver) if missing
+
+> VB-CABLE: download from https://vb-audio.com/Cable/ , extract,
+> right-click `VBCABLE_Setup_x64.exe` → **Run as administrator**,
+> then **restart your PC**.
+
+### Step 3: Run MuteNoise
+Double-click **`run.bat`**, then:
+1. **Microphone:** select your real mic
+   (Bluetooth earbuds → the device with **"Hands-Free"** in its name)
+2. **Output:** select **`CABLE Input (VB-Audio Virtual Cable)`**
+3. Press **▶ Start**. Talk — the level bars should move.
+
+### Step 4: Use it in your app
+In Zoom / Discord / Google Meet / Messenger settings, set the
+microphone to **`CABLE Output`**. Done — the other side now hears
+your clean voice.
+
+### Optional: single-file .exe
+Run **`build_exe.bat`** on a Windows PC to build `dist\MuteNoise.exe`
+(PyInstaller). The exe runs without Python; VB-CABLE is still needed
+separately because it is a driver.
+
+## Troubleshooting / সমস্যা হলে
+
+- **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
+  তারপর MuteNoise-এ **⟳ Refresh** চাপ দাও।
+- **Voice robot-এর মতো শোনাচ্ছে:** Strength slider 70–80% করে দাও।
+- **Bluetooth mic quality খারাপ:** Hands-Free mode-এ quality এমনিতেই কম।
+  Noise কমবে, কিন্তু voice studio-quality হবে না।
+- **নিজের clean voice শুনতে চাও:** Output হিসেবে headphone select করে
+  Start দাও (speaker ব্যবহার করলে echo হবে)।
+- **Hothat jore awaj (horn, door):** Steady noise (fan, rasta) bhalo kome,
+  hothat awaj puropuri katbe na — RNNoise-er limitation.
+
+## How it works
+
+Mic audio (any sample rate) is resampled to 48 kHz, processed in
+480-sample (10 ms) frames by RNNoise, mixed with the dry signal
+according to the strength slider, resampled to the output rate and
+sent to VB-CABLE Input through a jitter-absorbing ring buffer.
+A watchdog reopens the streams automatically if the mic disconnects.
+
+## Project files
+
+| File | What it is |
+|---|---|
+| `app.py` | Windows GUI (device select, slider, meters) |
+| `engine.py` | Audio engine: resampling, ring buffer, auto-reconnect |
+| `rnnoise.py` | RNNoise ctypes wrapper |
+| `demo_offline.py` | Clean a recording offline (before/after demo) |
+| `test_engine.py` | Unit tests (`python test_engine.py`) |
+| `setup.bat` | One-click setup (Python, libraries, VB-CABLE guide) |
+| `run.bat` | Launcher |
+| `build_exe.bat` | Build single-file `MuteNoise.exe` |
+| `build_windows.bat` | Build `rnnoise.dll` from source (only if missing) |
+| `rnnoise.dll` | Prebuilt RNNoise library (Windows x64) |
+| `rnnoise-src/` | RNNoise source (Xiph.Org, BSD license) |
+
+## License & credits
+
+- **MuteNoise** code: MIT License — see `LICENSE`.
+- **RNNoise** © Jean-Marc Valin / Xiph.Org Foundation and contributors,
+  BSD-style license — see `rnnoise-src/COPYING`. The bundled
+  `rnnoise.dll` was cross-compiled from that source.
+- **VB-CABLE** is © VB-Audio Software, donationware for end users.
+  It is **not bundled** with MuteNoise — download it from the official
+  site: https://vb-audio.com/Cable/
+
+## Roadmap
+
+- [ ] System tray + start with Windows
+- [ ] Echo cancellation
+- [ ] Speaker-side noise removal (clean what you hear)
+- [ ] DeepFilterNet "Quality Mode" for stronger PCs
+- [ ] Own virtual mic driver (no VB-CABLE needed)
+
+---
+
+Made in Bangladesh 🇧🇩 — for every old laptop that NVIDIA forgot.
+
+> **Note:** Binary files (`rnnoise.dll`, `logo.png`, `banner.png`, demo MP3s) are not stored in this Git repository. Use the distributed ZIP (`mutenoise-prototype.zip`) for the ready-to-run package, or build `rnnoise.dll` from source with `build_windows.bat`.
