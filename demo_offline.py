@@ -2,7 +2,7 @@
 Synthetic demo (user recording na). Run: python3 demo_offline.py [voice.mp3]
 Outputs to ~/workspace/your_files/noise-demo-before.mp3 / noise-demo-after.mp3
 """
-import os, subprocess, sys, time
+import os, shutil, subprocess, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rnnoise import RNNoise, SR
@@ -37,6 +37,9 @@ def save_mp3(x, path):
                    input=pcm, check=True)
 
 def main():
+    if not shutil.which("ffmpeg"):
+        sys.exit("ffmpeg paoa jay nai. ffmpeg install kore abar chalao. / "
+                 "ffmpeg not found - install ffmpeg first.")
     voice_path = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
         "~/workspace/your_files/bangla-quote-voice.mp3")
     voice = load_voice(voice_path)
@@ -51,6 +54,8 @@ def main():
     t0 = time.time(); clean = den.process(noisy); dt = time.time() - t0
     # RNNoise has ~1 frame lookahead delay; align roughly for metrics
     outdir = os.path.expanduser("~/workspace/your_files")
+    if not os.path.isdir(os.path.dirname(outdir)):
+        outdir = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(outdir, exist_ok=True)
     before = os.path.join(outdir, "noise-demo-before.mp3")
     after = os.path.join(outdir, "noise-demo-after.mp3")

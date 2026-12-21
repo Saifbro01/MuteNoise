@@ -11,6 +11,7 @@ and costs almost no CPU on an old laptop.
 """
 import json
 import os
+import sys
 import threading
 import time
 
@@ -182,8 +183,18 @@ class FrameProcessor:
 
 # ---------------------------------------------------------------- settings
 def settings_path():
-    here = os.path.dirname(os.path.abspath(__file__))
+    # PyInstaller onefile: __file__ is a temp dir that vanishes on exit,
+    # so keep settings next to the .exe instead.
+    if getattr(sys, "frozen", False):
+        here = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        here = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(here, SETTINGS_FILE)
+
+
+def _appdata_settings_path():
+    base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, APP_NAME, SETTINGS_FILE)
 
 
 DEFAULT_SETTINGS = {
@@ -194,36 +205,56 @@ DEFAULT_SETTINGS = {
 }
 
 
-def load_settings(path=None):
-    path = path or settings_path()
+def _clean_settings(saved):
+    """Coerce saved values to safe types; a hand-edited/corrupt settings
+    file must never crash startup."""
     data = dict(DEFAULT_SETTINGS)
+    if not isinstance(saved, dict):
+        return data
+    for key in ("input_device_name", "output_device_name"):
+        if isinstance(saved.get(key), str):
+            data[key] = saved[key]
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            saved = json.load(f)
-        if isinstance(saved, dict):
-            data.update({k: saved[k] for k in DEFAULT_SETTINGS if k in saved})
+        data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
+    if isinstance(saved.get("bypass"), bool):
+        data["bypass"] = saved["bypass"]
     return data
 
 
+def load_settings(path=None):
+    candidates = [path] if path else [settings_path(),
+                                       _appdata_settings_path()]
+    for cand in candidates:
+        try:
+            with open(cand, "r", encoding="utf-8") as f:
+                return _clean_settings(json.load(f))
+        except Exception:
+            continue
+    return dict(DEFAULT_SETTINGS)
+
+
 def save_settings(data, path=None):
-    path = path or settings_path()
-    merged = dict(DEFAULT_SETTINGS)
-    merged.update({k: data[k] for k in DEFAULT_SETTINGS if k in data})
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(merged, f, indent=2, ensure_ascii=False)
-        return True
-    except Exception:
-        return False
+    merged = _clean_settings(data if isinstance(data, dict) else {})
+    candidates = [path] if path else [settings_path(),
+                                       _appdata_settings_path()]
+    for cand in candidates:
+        try:
+            os.makedirs(os.path.dirname(cand) or ".", exist_ok=True)
+            with open(cand, "w", encoding="utf-8") as f:
+                json.dump(merged, f, indent=2, ensure_ascii=False)
+            return True
+        except Exception:
+            continue  # e.g. app folder read-only -> try %APPDATA%
+    return False
 
 
 def match_device(devices, saved_name, prefer_substr=None):
     """devices: list of (index, name). Return position in list or None.
     Matches by exact name first, then substring — device indices change
     between reboots, names are stable."""
-    if saved_name:
+    if isinstance(saved_name, str) and saved_name:
         for pos, (_i, name) in enumerate(devices):
             if name == saved_name:
                 return pos
@@ -264,16 +295,36 @@ class LiveEngine:
         self._watchdog = None
         self._lock = threading.Lock()
         self.reconnects = 0
+        self._generation = 0  # invalidates stale watchdog threads
+        self.callback_errors = 0
 
     # -- device helpers -------------------------------------------------
     @staticmethod
     def _device_sr(sd, index, kind):
+        """Pick a sample rate the device actually accepts. WASAPI shared
+        mode only accepts the rate set in Windows Sound settings, which
+        is the device default; Bluetooth HFP is often 16kHz. If the
+        default is rejected, probe common rates instead of failing."""
         try:
             info = sd.query_devices(index)
-            sr = int(info.get("default_samplerate") or SR)
-            return sr if 8000 <= sr <= 192000 else SR
+            default = int(info.get("default_samplerate") or SR)
+            if not 8000 <= default <= 192000:
+                default = SR
         except Exception:
-            return SR
+            default = SR
+        check = getattr(sd, "check_input_settings" if kind == "in"
+                        else "check_output_settings", None)
+        if check is None:
+            return default
+        for sr in dict.fromkeys([default, SR, 44100, 32000, 16000,
+                                 22050, 8000]):
+            try:
+                check(device=index, samplerate=sr, channels=1,
+                      dtype="float32")
+                return sr
+            except Exception:
+                continue
+        return default  # let stream open raise the real error
 
     def _open_streams(self, sd, in_dev, out_dev):
         self.in_sr = self._device_sr(sd, in_dev, "in")
@@ -287,30 +338,56 @@ class LiveEngine:
         ring = self.ring
 
         def in_cb(indata, frames, time_info, status):
+            # An exception inside a PortAudio callback can kill the
+            # stream silently; never let one escape.
             self._last_cb = time.monotonic()
-            x = indata[:, 0].astype(np.float32)
-            y48 = proc.process(in_res.process(x))
-            if len(y48):
-                ring.write(out_res.process(y48))
+            try:
+                x = np.asarray(indata[:, 0], dtype=np.float32)
+                y48 = proc.process(in_res.process(x))
+                if len(y48):
+                    ring.write(out_res.process(y48))
+            except Exception:
+                self.callback_errors += 1
 
         def out_cb(outdata, frames, time_info, status):
-            outdata[:, 0] = ring.read(frames)
+            try:
+                outdata[:, 0] = ring.read(frames)
+            except Exception:
+                self.callback_errors += 1
+                try:
+                    outdata[:] = 0
+                except Exception:
+                    pass
 
-        # ~20ms blocks at native rate
-        in_block = max(128, int(self.in_sr * 0.02))
-        out_block = max(128, int(self.out_sr * 0.02))
-        self.in_stream = sd.InputStream(
-            samplerate=self.in_sr, blocksize=in_block, dtype="float32",
-            channels=1, device=in_dev, callback=in_cb, latency="low")
-        try:
-            self.out_stream = sd.OutputStream(
-                samplerate=self.out_sr, blocksize=out_block, dtype="float32",
-                channels=1, device=out_dev, callback=out_cb, latency="low")
-            self.out_stream.start()
-            self.in_stream.start()
-        except Exception:
-            self._close_streams()
-            raise
+        # ~20ms blocks at native rate. Some drivers (Bluetooth, VB-CABLE
+        # on some PCs) reject low-latency/fixed-blocksize opens, so fall
+        # back to driver defaults instead of failing Start.
+        attempts = [
+            {"latency": "low",
+             "in_block": max(128, int(self.in_sr * 0.02)),
+             "out_block": max(128, int(self.out_sr * 0.02))},
+            {"latency": None, "in_block": 0, "out_block": 0},
+        ]
+        last_err = None
+        for att in attempts:
+            try:
+                kw = {} if att["latency"] is None else {"latency": att["latency"]}
+                self.in_stream = sd.InputStream(
+                    samplerate=self.in_sr, blocksize=att["in_block"],
+                    dtype="float32", channels=1, device=in_dev,
+                    callback=in_cb, **kw)
+                self.out_stream = sd.OutputStream(
+                    samplerate=self.out_sr, blocksize=att["out_block"],
+                    dtype="float32", channels=1, device=out_dev,
+                    callback=out_cb, **kw)
+                self.out_stream.start()
+                self.in_stream.start()
+                break
+            except Exception as e:
+                last_err = e
+                self._close_streams()
+        else:
+            raise last_err
         self._last_cb = time.monotonic()
 
     def _close_streams(self):
@@ -328,18 +405,25 @@ class LiveEngine:
         import sounddevice as sd  # imported here so tests don't need it
         with self._lock:
             self.stop_locked()
+            self._generation += 1
+            gen = self._generation
             denoiser = RNNoise(strength=strength)
             self.processor = FrameProcessor(denoiser, strength, bypass)
             self._in_dev, self._out_dev = in_dev, out_dev
             self._in_name, self._out_name = in_name, out_name
-            self._open_streams(sd, in_dev, out_dev)
+            try:
+                self._open_streams(sd, in_dev, out_dev)
+            except Exception:
+                self.stop_locked()  # close denoiser, clear state
+                raise
             self.running = True
             self._want_run = True
             self._watchdog = threading.Thread(
-                target=self._watch, args=(sd,), daemon=True)
+                target=self._watch, args=(sd, gen), daemon=True)
             self._watchdog.start()
 
     def stop_locked(self):
+        self._generation += 1
         self._want_run = False
         self.running = False
         self._close_streams()
@@ -390,24 +474,28 @@ class LiveEngine:
             return fallback
 
     # -- watchdog -------------------------------------------------------
-    def _watch(self, sd):
+    def _watch(self, sd, gen):
         """If callbacks stop (Bluetooth drop, device unplugged), reopen
         the streams with backoff until the user presses Stop."""
         backoff = 1.0
-        while self._want_run:
+        while self._want_run and gen == self._generation:
             time.sleep(0.5)
-            if not self._want_run:
+            if not self._want_run or gen != self._generation:
                 return
-            alive = (self.in_stream is not None and self.in_stream.active
-                     and time.monotonic() - self._last_cb < 2.5)
+            try:
+                alive = (self.in_stream is not None and self.in_stream.active
+                         and time.monotonic() - self._last_cb < 2.5)
+            except Exception:
+                alive = False
             if alive:
                 backoff = 1.0
                 continue
             self.on_status(
-                "Mic disconnect hoyeche — abar connect korar chesta korchi… "
-                "/ Mic disconnected, reconnecting…", ok=False)
+                "Mic disconnect hoyeche - abar connect korar chesta korchi... "
+                "/ Mic disconnected, reconnecting...", ok=False)
+            failed = False
             with self._lock:
-                if not self._want_run:
+                if not self._want_run or gen != self._generation:
                     return
                 self._close_streams()
                 try:
@@ -422,5 +510,9 @@ class LiveEngine:
                         "Abar connect hoyeche. / Reconnected.", ok=True)
                     backoff = 1.0
                 except Exception:
-                    time.sleep(backoff)
-                    backoff = min(backoff * 2, 10.0)
+                    failed = True
+            if failed:
+                # Sleep OUTSIDE the lock, otherwise Stop freezes the GUI
+                # for up to 10 seconds.
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 10.0)

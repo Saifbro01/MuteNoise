@@ -66,7 +66,7 @@ Double-click **`run.bat`**, then:
 1. **Microphone:** select your real mic
    (Bluetooth earbuds → the device with **"Hands-Free"** in its name)
 2. **Output:** select **`CABLE Input (VB-Audio Virtual Cable)`**
-3. Press **▶ Start**. Talk — the level bars should move.
+3. Press **Start**. Talk — the level bars should move.
 
 ### Step 4: Use it in your app
 In Zoom / Discord / Google Meet / Messenger settings, set the
@@ -81,12 +81,18 @@ separately because it is a driver.
 ## Troubleshooting / সমস্যা হলে
 
 - **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
-  তারপর MuteNoise-এ **⟳ Refresh** চাপ দাও।
+  তারপর MuteNoise-এ **Refresh** চাপ দাও।
 - **Voice robot-এর মতো শোনাচ্ছে:** Strength slider 70–80% করে দাও।
 - **Bluetooth mic quality খারাপ:** Hands-Free mode-এ quality এমনিতেই কম।
   Noise কমবে, কিন্তু voice studio-quality হবে না।
 - **নিজের clean voice শুনতে চাও:** Output হিসেবে headphone select করে
   Start দাও (speaker ব্যবহার করলে echo হবে)।
+- **"Python paoa jay nai" / Microsoft Store khule jay:** python.org theke
+  **64-bit** Python install koro, "Add python.exe to PATH" tick diye,
+  tarpor `setup.bat` abar chalao. (32-bit Python-e `rnnoise.dll` cholbe na.)
+- **Mic list-e ek device bar bar:** MuteNoise ekhon WASAPI device-i
+  dekhay, tai duplicate thakbe na. Bluetooth mic-er jonno **Hands-Free**
+  lekha device-ta select koro.
 - **Hothat jore awaj (horn, door):** Steady noise (fan, rasta) bhalo kome,
   hothat awaj puropuri katbe na — RNNoise-er limitation.
 
@@ -106,7 +112,8 @@ A watchdog reopens the streams automatically if the mic disconnects.
 | `engine.py` | Audio engine: resampling, ring buffer, auto-reconnect |
 | `rnnoise.py` | RNNoise ctypes wrapper |
 | `demo_offline.py` | Clean a recording offline (before/after demo) |
-| `test_engine.py` | Unit tests (`python test_engine.py`) |
+| `test_engine.py` | Engine + live-stream simulation tests (`python test_engine.py`) |
+| `test_app_gui.py` | Headless GUI tests, mocked tkinter (`python test_app_gui.py`) |
 | `setup.bat` | One-click setup (Python, libraries, VB-CABLE guide) |
 | `run.bat` | Launcher |
 | `build_exe.bat` | Build single-file `MuteNoise.exe` |
