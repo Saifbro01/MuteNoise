@@ -54,7 +54,7 @@ def main():
     t0 = time.time(); clean = den.process(noisy); dt = time.time() - t0
     # RNNoise has ~1 frame lookahead delay; align roughly for metrics
     outdir = os.path.expanduser("~/workspace/your_files")
-    if not os.path.isdir(os.path.dirname(outdir)):
+    if not os.path.isdir(outdir):
         outdir = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(outdir, exist_ok=True)
     before = os.path.join(outdir, "noise-demo-before.mp3")
