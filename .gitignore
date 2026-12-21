@@ -9,3 +9,4 @@ build/
 rnnoise-src/src/rnnoise_data.c
 rnnoise-src/src/rnnoise_data_little.c
 lib/*.so
+mutenoise-error.log

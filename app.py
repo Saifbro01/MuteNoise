@@ -757,5 +757,55 @@ class App(tk.Tk):
         self.destroy()
 
 
+def _write_error_log(exc):
+    """pythonw/exe-te console nai, tai crash log file-e likho.
+
+    Returns the log path, or None if writing failed everywhere.
+    """
+    import traceback
+    text = "".join(traceback.format_exception(
+        type(exc), exc, exc.__traceback__))
+    candidates = []
+    try:
+        base = (os.path.dirname(sys.executable)
+                if getattr(sys, "frozen", False)
+                else os.path.dirname(os.path.abspath(__file__)))
+        candidates.append(os.path.join(base, "mutenoise-error.log"))
+    except Exception:
+        pass
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.append(os.path.join(
+            appdata, "MuteNoise", "mutenoise-error.log"))
+    for path in candidates:
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text + "\n")
+            return path
+        except Exception:
+            continue
+    return None
+
+
+def _main():
+    try:
+        App(background="--background" in sys.argv).mainloop()
+    except Exception as exc:  # no console under pythonw: log + dialog
+        log_path = _write_error_log(exc)
+        try:
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror(
+                "MuteNoise",
+                "MuteNoise khulte problem hoise. setup.bat abar chalao.\n"
+                "MuteNoise could not start. Please run setup.bat again."
+                + (f"\n\nError log: {log_path}" if log_path else ""))
+            root.destroy()
+        except Exception:
+            pass
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
-    App(background="--background" in sys.argv).mainloop()
+    _main()

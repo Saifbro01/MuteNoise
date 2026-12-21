@@ -1,7 +1,9 @@
 @echo off
-REM MuteNoise launcher
+REM MuteNoise launcher - app khulei ei window bondho hoye jabe.
+REM pythonw.exe diye chalano hoy, tai kalo CMD window thakbe na.
 cd /d %~dp0
 set PY=
+set PYW=
 where py >nul 2>nul && set PY=py -3
 if defined PY (
   %PY% -c "import sys; raise SystemExit(1 if 'WindowsApps' in sys.executable else 0)" >nul 2>nul
@@ -39,11 +41,19 @@ if not exist rnnoise.dll (
   pause
   exit /b
 )
-echo MuteNoise khulchi...
-%PY% app.py
-if errorlevel 1 (
-  echo.
-  echo MuteNoise bondho hoye geche error diye. Uporer lekha screenshot
-  echo kore pathao, ba setup.bat abar chalao.
-  pause
+REM --- Console-chara launcher khujo: pyw / pythonw ---
+if "%PY%"=="py -3" (
+  where pyw >nul 2>nul && set PYW=pyw -3
 )
+if not defined PYW (
+  where pythonw >nul 2>nul && set PYW=pythonw
+)
+if defined PYW (
+  REM Detached start: app cholbe, ei CMD window ekhoni bondho hobe.
+  REM Error hole app nijei mutenoise-error.log-e likhe dialog dekhabe.
+  start "" %PYW% app.py
+  exit /b
+)
+REM pythonw na thakle (khub rare) minimized console-e chalao.
+start "" /min %PY% app.py
+exit /b

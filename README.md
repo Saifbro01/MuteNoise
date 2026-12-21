@@ -80,6 +80,10 @@ Download this project as a ZIP and extract it anywhere
 
 ### Step 3: Run MuteNoise
 Double-click **`run.bat`**, then just press the big **Start** button.
+The black CMD window closes by itself as soon as the app opens
+(`run.bat` launches the app with `pythonw.exe`, no console window).
+If the app ever fails to open, it writes `mutenoise-error.log`
+next to `app.py` and shows a dialog — run `setup.bat` again.
 MuteNoise auto-detects your mic (Bluetooth **"Hands-Free"** headset
 preferred) and sends clean voice to **`CABLE Input`** — the selected
 devices are shown in small text under the button. Adjust the strength
@@ -139,7 +143,7 @@ A watchdog reopens the streams automatically if the mic disconnects.
 | `test_engine.py` | Engine + live-stream simulation tests (`python test_engine.py`) |
 | `test_app_gui.py` | Headless GUI tests, mocked tkinter (`python test_app_gui.py`) |
 | `setup.bat` | One-click setup (Python, libraries, VB-CABLE guide) |
-| `run.bat` | Launcher |
+| `run.bat` | Launcher (pythonw, no CMD window stays open) |
 | `build_exe.bat` | Build single-file `MuteNoise.exe` |
 | `build_windows.bat` | Build `rnnoise.dll` from source (only if missing) |
 | `rnnoise.dll` | Prebuilt RNNoise library (Windows x64) |

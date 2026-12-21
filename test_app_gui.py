@@ -555,6 +555,42 @@ def test_corrupt_settings_never_crash():
         os.remove(path)
 
 
+def test_no_console_launchers_and_error_log():
+    # run.bat must launch detached via pythonw/pyw, not block on a
+    # console window ("MuteNoise khulchi..." CMD staying open).
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "run.bat"), encoding="utf-8") as f:
+        bat = f.read()
+    assert "pythonw" in bat and "pyw" in bat
+    assert 'start "" %PYW% app.py' in bat
+    assert "%PY% app.py" not in bat.replace("/min %PY% app.py", "")
+    # Windows autostart command prefers pythonw.exe (no console at login)
+    cmd = app_mod.App._startup_command()
+    assert "--background" in cmd
+    if os.path.exists(os.path.join(
+            os.path.dirname(sys.executable), "pythonw.exe")):
+        assert "pythonw.exe" in cmd
+    # Crash under pythonw (no console) is written to a log file
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        old = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = tmp
+        try:
+            try:
+                raise RuntimeError("boom-test")
+            except RuntimeError as exc:
+                path = app_mod._write_error_log(exc)
+        finally:
+            if old is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old
+        assert path and os.path.exists(path)
+        with open(path, encoding="utf-8") as f:
+            assert "boom-test" in f.read()
+        os.remove(path)
+
+
 if __name__ == "__main__":
     for name, fn in sorted(list(globals().items())):
         if name.startswith("test_"):
