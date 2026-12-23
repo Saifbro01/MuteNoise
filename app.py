@@ -44,7 +44,7 @@ except Exception:  # old checkout without embedded assets: file fallback
 try:
     from updater import APP_VERSION, check_update_status
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.3.1"
+    APP_VERSION = "1.4.0"
     check_update_status = None
 
 try:
@@ -74,6 +74,8 @@ STRINGS = {
         "status_auto": "অটো-স্টার্ট হচ্ছে...",
         "status_running": "চলছে! 'Mute Noise Microphone' এখন উইন্ডোজের ডিফল্ট মাইক — সব অ্যাপে অটো ব্যবহার হবে।",
         "status_running_manual": "চলছে! কল অ্যাপে মাইক হিসেবে 'Mute Noise Microphone' বেছে নাও (CABLE Output)।",
+        "status_waiting": "অপেক্ষা করছে — কোনো অ্যাপ 'Mute Noise Microphone' ব্যবহার করলেই আসল মাইক চালু হবে। এখন মাইক বন্ধ।",
+        "mic_on_demand": "মাইক শুধু দরকার হলেই চালু হবে (কল অ্যাপ ব্যবহার করলে)",
         "auto_fail": "অটো চালু হলো না। মাইক কানেক্ট করে আবার বেছে নাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
         "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
@@ -114,6 +116,8 @@ STRINGS = {
         "status_auto": "Auto-starting...",
         "status_running": "Running! 'Mute Noise Microphone' is now the Windows default mic - every app uses it automatically.",
         "status_running_manual": "Running! In your call app select 'Mute Noise Microphone' (CABLE Output) as the mic.",
+        "status_waiting": "Waiting - your real mic stays OFF until an app uses 'Mute Noise Microphone'. It turns on automatically then.",
+        "mic_on_demand": "Mic only on when needed (when a call app uses it)",
         "auto_fail": "Auto-start failed. Connect your mic and select it again.",
         "strength": "Noise suppression strength:",
         "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
@@ -440,6 +444,14 @@ class App(tk.Tk):
             command=lambda: self._save())
         self.tray_cb.pack(anchor="w", **pad)
 
+        self.on_demand_var = tk.BooleanVar(
+            value=bool(self.settings.get("mic_on_demand", True)))
+        self.on_demand_cb = tk.Checkbutton(
+            adv, text="",
+            variable=self.on_demand_var,
+            command=self._on_demand_toggle)
+        self.on_demand_cb.pack(anchor="w", **pad)
+
         self.mic_level_label = tk.Label(adv, text="")
         self.mic_level_label.pack(anchor="w", **pad)
         self.in_meter = ttk.Progressbar(adv, maximum=100)
@@ -558,6 +570,7 @@ class App(tk.Tk):
         self.bypass_cb.config(text=self.S("bypass"))
         self.win_cb.config(text=self.S("win_startup"))
         self.tray_cb.config(text=self.S("tray_close"))
+        self.on_demand_cb.config(text=self.S("mic_on_demand"))
         self.mic_level_label.config(text=self.S("mic_level"))
         self.out_level_label.config(text=self.S("out_level"))
         self.vad_label.config(text=self.S("vad") + "-", fg="gray")
@@ -908,6 +921,7 @@ class App(tk.Tk):
             "startup_auto_enabled": bool(
                 self.settings.get("startup_auto_enabled")),
             "minimize_to_tray": bool(self.tray_var.get()),
+            "mic_on_demand": bool(self.on_demand_var.get()),
             "language": self.lang,
             "theme": self.theme,
             "previous_default_mic_ids": dict(
@@ -1019,6 +1033,14 @@ class App(tk.Tk):
         except Exception:
             pass
 
+    def _on_demand_toggle(self):
+        self._save()
+        if self.running:
+            # Restart so the new mode applies immediately.
+            self.engine.stop()
+            self.running = False
+            self._start_stop()
+
     def _start_stop(self, auto=False):
         if self.running:
             self.engine.stop()
@@ -1036,7 +1058,8 @@ class App(tk.Tk):
                 in_dev, out_dev,
                 strength=self.strength_var.get() / 100.0,
                 bypass=self.bypass_var.get(),
-                in_name=in_name, out_name=out_name)
+                in_name=in_name, out_name=out_name,
+                on_demand=bool(self.on_demand_var.get()))
         except Exception as e:
             if auto:
                 self.status.config(text=self.S("auto_fail"), fg="red")
@@ -1059,8 +1082,11 @@ class App(tk.Tk):
                 self.win_startup_var.set(True)
         self._save()
         self._set_running_ui(True)
+        self._default_ok = default_ok
+        self._shown_waiting = bool(self.engine.mic_waiting)
         self.status.config(
-            text=self.S("status_running" if default_ok
+            text=self.S("status_waiting" if self._shown_waiting else
+                        "status_running" if default_ok
                         else "status_running_manual"), fg="green")
 
     def _engine_status(self, msg, ok=True):
@@ -1151,6 +1177,15 @@ class App(tk.Tk):
             pass
         self.out_meter["value"] = min(100, self.engine.out_level * 300)
         if self.running:
+            waiting = bool(self.engine.mic_waiting)
+            if waiting != getattr(self, "_shown_waiting", False):
+                self._shown_waiting = waiting
+                self.status.config(
+                    text=self.S("status_waiting" if waiting else
+                                "status_running"
+                                if getattr(self, "_default_ok", True)
+                                else "status_running_manual"),
+                    fg="green")
             vad = self.engine.vad
             self.vad_label.config(
                 text=self.S("vad") + (self.S("vad_yes") if vad > 0.5

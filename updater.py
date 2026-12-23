@@ -13,7 +13,7 @@ import re
 import ssl
 import urllib.request
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")

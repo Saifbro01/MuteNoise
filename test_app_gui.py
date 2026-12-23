@@ -302,10 +302,13 @@ class FakeEngine:
         self.stopped = False
         self.strength = None
         self.bypass = None
+        self.mic_waiting = False
+        self.on_demand = None
 
     def start(self, in_dev, out_dev, strength=1.0, bypass=False,
-              in_name="", out_name=""):
+              in_name="", out_name="", on_demand=False):
         self.started = (in_dev, out_dev, strength, bypass, in_name, out_name)
+        self.on_demand = on_demand
 
     def stop(self):
         self.stopped = True
@@ -825,3 +828,21 @@ if __name__ == "__main__":
             fn()
             print("PASS", name)
     print("All GUI tests passed.")
+
+
+def test_mic_on_demand_default_on_waiting_status_and_toggle():
+    a = _make_app()
+    assert a.on_demand_var.get() is True  # default: mic only when needed
+    a.engine.mic_waiting = True
+    a._start_stop()
+    assert a.running and a.engine.on_demand is True
+    assert "Waiting" in a.status.kw["text"]
+    # App starts using the virtual mic -> status flips to running.
+    a.engine.mic_waiting = False
+    a._tick()
+    assert "Waiting" not in a.status.kw["text"]
+    # Turning the setting off restarts with always-on capture.
+    a.on_demand_var.set(False)
+    a._on_demand_toggle()
+    assert a.running and a.engine.on_demand is False
+    assert _saved[-1]["mic_on_demand"] is False

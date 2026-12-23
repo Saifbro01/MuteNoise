@@ -349,3 +349,59 @@ if __name__ == "__main__":
             fn()
             print("PASS", name)
     print("All tests passed.")
+
+
+def test_on_demand_mic_stays_off_until_app_uses_virtual_mic():
+    import time as _time
+    eng, fake_sd, engine_mod, orig = _live_engine_with_fake_sd()
+    demand = {"value": False}
+    try:
+        eng.start(1, 2, in_name="Headset (Airbuds Hands-Free)",
+                  out_name="CABLE Input (VB-Audio Virtual Cable)",
+                  on_demand=True,
+                  demand_probe=lambda: demand["value"])
+        # Idle: output open (silence to cable), real mic NOT captured.
+        assert eng.running and eng.mic_waiting
+        assert eng.in_stream is None
+        assert eng.out_stream is not None and eng.out_stream.active
+        _time.sleep(1.0)
+        assert eng.in_stream is None  # watchdog keeps it off
+        # A call app starts using Mute Noise Microphone -> mic opens.
+        demand["value"] = True
+        deadline = _time.monotonic() + 3
+        while eng.in_stream is None and _time.monotonic() < deadline:
+            _time.sleep(0.05)
+        assert eng.in_stream is not None and eng.capture_active
+        assert not eng.mic_waiting
+        # App stops using it -> after grace, mic closes again.
+        demand["value"] = False
+        deadline = _time.monotonic() + 6
+        while eng.in_stream is not None and _time.monotonic() < deadline:
+            _time.sleep(0.05)
+        assert eng.in_stream is None and eng.mic_waiting
+        assert eng.running  # still running, just waiting
+    finally:
+        eng.stop()
+        engine_mod.RNNoise = orig
+
+
+def test_on_demand_unknown_detection_falls_back_always_on():
+    eng, fake_sd, engine_mod, orig = _live_engine_with_fake_sd()
+    try:
+        eng.start(1, 2, in_name="Headset (Airbuds Hands-Free)",
+                  out_name="CABLE Input (VB-Audio Virtual Cable)",
+                  on_demand=True, demand_probe=lambda: None)
+        assert eng.in_stream is not None and eng.capture_active
+        assert not eng.mic_waiting
+    finally:
+        eng.stop()
+        engine_mod.RNNoise = orig
+
+
+def test_settings_mic_on_demand_roundtrip():
+    from engine import _clean_settings
+    assert _clean_settings({})["mic_on_demand"] is True
+    assert _clean_settings(
+        {"mic_on_demand": False})["mic_on_demand"] is False
+    assert _clean_settings(
+        {"mic_on_demand": "yes"})["mic_on_demand"] is True

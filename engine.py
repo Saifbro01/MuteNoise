@@ -325,6 +325,7 @@ DEFAULT_SETTINGS = {
     "windows_startup": False,
     "startup_auto_enabled": False,
     "minimize_to_tray": True,
+    "mic_on_demand": True,
     "language": "en",
     "theme": "light",
     "virtual_mic_original": "",
@@ -368,7 +369,8 @@ def _clean_settings(saved):
             str(k): v for k, v in saved_defaults.items()
             if isinstance(v, str) and v}
     for key in ("bypass", "autostart", "windows_startup",
-                "startup_auto_enabled", "minimize_to_tray"):
+                "startup_auto_enabled", "minimize_to_tray",
+                "mic_on_demand"):
         if isinstance(saved.get(key), bool):
             data[key] = saved[key]
     return data
@@ -451,6 +453,15 @@ class LiveEngine:
         self.reconnects = 0
         self._generation = 0  # invalidates stale watchdog threads
         self.callback_errors = 0
+        # On-demand mic: real-mic capture only while another app
+        # uses the virtual mic (see demand.py). capture_active is
+        # False while waiting idle - Windows then shows no mic icon.
+        self.on_demand = False
+        self.capture_active = False
+        self._demand_probe = None
+        self._gate = None
+        self._in_res = None
+        self._out_res = None
 
     # -- device helpers -------------------------------------------------
     @staticmethod
@@ -498,121 +509,153 @@ class LiveEngine:
                     continue
         return default  # let stream open raise the real error
 
-    def _open_streams(self, sd, in_dev, out_dev):
+    # Attempt order matters on real Windows PCs:
+    # 1) ~80ms latency, 20ms blocks: stable for Bluetooth HFP +
+    #    VB-CABLE (the old "low" latency opened fine but delivered
+    #    bursty audio -> chopped voice in calls).
+    # 2) low latency, 3) driver defaults, 4) mono fallback for
+    #    drivers that reject stereo opens (some MME/WDM-KS).
+    @staticmethod
+    def _attempts(channels, sr):
+        block = max(128, int(sr * 0.02))
+        return [(0.08, channels, block), ("low", channels, block),
+                (None, channels, 0), (None, 1, 0)]
+
+    def _prepare(self, sd, in_dev, out_dev):
         self.in_channels = self._device_channels(sd, in_dev, "in")
         self.out_channels = self._device_channels(sd, out_dev, "out")
         self.in_sr = self._device_sr(sd, in_dev, "in", self.in_channels)
         self.out_sr = self._device_sr(sd, out_dev, "out", self.out_channels)
-        in_res = Resampler(self.in_sr, SR)
-        out_res = Resampler(SR, self.out_sr)
+        self._in_res = Resampler(self.in_sr, SR)
+        self._out_res = Resampler(SR, self.out_sr)
         # Jitter buffer (~150ms prime) absorbs Bluetooth burst delivery
         # and headset/cable clock drift; see JitterBuffer docstring.
         self.ring = JitterBuffer(self.out_sr, target_ms=150)
-        proc = self.processor
-        ring = self.ring
 
-        def in_cb(indata, frames, time_info, status):
-            # An exception inside a PortAudio callback can kill the
-            # stream silently; never let one escape.
-            self._last_cb = time.monotonic()
-            if status:
-                self.xruns += 1
+    def _in_cb(self, indata, frames, time_info, status):
+        # An exception inside a PortAudio callback can kill the
+        # stream silently; never let one escape.
+        self._last_cb = time.monotonic()
+        if status:
+            self.xruns += 1
+        try:
+            data = np.asarray(indata, dtype=np.float32)
+            if data.ndim == 1:
+                x = data
+            elif data.shape[1] == 1:
+                x = data[:, 0]
+            else:
+                # Voice may live on one channel only (headsets):
+                # take the louder channel instead of averaging
+                # it down with a silent one.
+                rms = np.sqrt(np.mean(data.astype(np.float64) ** 2,
+                                      axis=0))
+                x = data[:, int(np.argmax(rms))]
+            y48 = self.processor.process(self._in_res.process(x))
+            if len(y48):
+                self.ring.write(self._out_res.process(y48))
+        except Exception:
+            self.callback_errors += 1
+
+    def _out_cb(self, outdata, frames, time_info, status):
+        self._last_out_cb = time.monotonic()
+        if status:
+            self.xruns += 1
+        try:
+            mono = self.ring.read(frames)
+            if outdata.ndim == 1:
+                outdata[:] = mono
+            else:
+                # Duplicate to every channel (stereo CABLE Input):
+                # call apps must hear voice on both channels.
+                for ch in range(outdata.shape[1]):
+                    outdata[:, ch] = mono
+        except Exception:
+            self.callback_errors += 1
             try:
-                data = np.asarray(indata, dtype=np.float32)
-                if data.ndim == 1:
-                    x = data
-                elif data.shape[1] == 1:
-                    x = data[:, 0]
-                else:
-                    # Voice may live on one channel only (headsets):
-                    # take the louder channel instead of averaging
-                    # it down with a silent one.
-                    rms = np.sqrt(np.mean(data.astype(np.float64) ** 2,
-                                          axis=0))
-                    x = data[:, int(np.argmax(rms))]
-                y48 = proc.process(in_res.process(x))
-                if len(y48):
-                    ring.write(out_res.process(y48))
+                outdata[:] = 0
             except Exception:
-                self.callback_errors += 1
+                pass
 
-        def out_cb(outdata, frames, time_info, status):
-            self._last_out_cb = time.monotonic()
-            if status:
-                self.xruns += 1
-            try:
-                mono = ring.read(frames)
-                if outdata.ndim == 1:
-                    outdata[:] = mono
-                else:
-                    # Duplicate to every channel (stereo CABLE Input):
-                    # call apps must hear voice on both channels.
-                    for ch in range(outdata.shape[1]):
-                        outdata[:, ch] = mono
-            except Exception:
-                self.callback_errors += 1
-                try:
-                    outdata[:] = 0
-                except Exception:
-                    pass
-
-        # Attempt order matters on real Windows PCs:
-        # 1) ~80ms latency, 20ms blocks: stable for Bluetooth HFP +
-        #    VB-CABLE (the old "low" latency opened fine but delivered
-        #    bursty audio -> chopped voice in calls).
-        # 2) low latency, 3) driver defaults, 4) mono fallback for
-        #    drivers that reject stereo opens (some MME/WDM-KS).
-        attempts = [
-            {"latency": 0.08, "in_ch": self.in_channels,
-             "out_ch": self.out_channels,
-             "in_block": max(128, int(self.in_sr * 0.02)),
-             "out_block": max(128, int(self.out_sr * 0.02))},
-            {"latency": "low", "in_ch": self.in_channels,
-             "out_ch": self.out_channels,
-             "in_block": max(128, int(self.in_sr * 0.02)),
-             "out_block": max(128, int(self.out_sr * 0.02))},
-            {"latency": None, "in_ch": self.in_channels,
-             "out_ch": self.out_channels, "in_block": 0, "out_block": 0},
-            {"latency": None, "in_ch": 1, "out_ch": 1,
-             "in_block": 0, "out_block": 0},
-        ]
+    def _open_input(self, sd, in_dev):
+        """Open only the real-mic capture stream. Closing this is
+        what makes the Windows mic-in-use icon disappear."""
+        self._close_input()
+        self._in_res = Resampler(self.in_sr, SR)
         last_err = None
-        for att in attempts:
+        for latency, ch, block in self._attempts(self.in_channels,
+                                                 self.in_sr):
             try:
-                kw = {} if att["latency"] is None else {"latency": att["latency"]}
+                kw = {} if latency is None else {"latency": latency}
                 self.in_stream = sd.InputStream(
-                    samplerate=self.in_sr, blocksize=att["in_block"],
-                    dtype="float32", channels=att["in_ch"], device=in_dev,
-                    callback=in_cb, **kw)
-                self.out_stream = sd.OutputStream(
-                    samplerate=self.out_sr, blocksize=att["out_block"],
-                    dtype="float32", channels=att["out_ch"], device=out_dev,
-                    callback=out_cb, **kw)
-                self.out_stream.start()
+                    samplerate=self.in_sr, blocksize=block,
+                    dtype="float32", channels=ch, device=in_dev,
+                    callback=self._in_cb, **kw)
                 self.in_stream.start()
-                self.in_channels = att["in_ch"]
-                self.out_channels = att["out_ch"]
-                break
+                self.in_channels = ch
+                self._last_cb = time.monotonic()
+                return
             except Exception as e:
                 last_err = e
-                self._close_streams()
-        else:
-            raise last_err
+                self._close_input()
+        raise last_err
+
+    def _open_output(self, sd, out_dev):
+        self._close_output()
+        last_err = None
+        for latency, ch, block in self._attempts(self.out_channels,
+                                                 self.out_sr):
+            try:
+                kw = {} if latency is None else {"latency": latency}
+                self.out_stream = sd.OutputStream(
+                    samplerate=self.out_sr, blocksize=block,
+                    dtype="float32", channels=ch, device=out_dev,
+                    callback=self._out_cb, **kw)
+                self.out_stream.start()
+                self.out_channels = ch
+                self._last_out_cb = time.monotonic()
+                return
+            except Exception as e:
+                last_err = e
+                self._close_output()
+        raise last_err
+
+    def _open_streams(self, sd, in_dev, out_dev, open_input=True):
+        self._prepare(sd, in_dev, out_dev)
+        try:
+            self._open_output(sd, out_dev)
+            if open_input:
+                self._open_input(sd, in_dev)
+        except Exception:
+            self._close_streams()
+            raise
         self._last_cb = time.monotonic()
         self._last_out_cb = self._last_cb
 
-    def _close_streams(self):
-        for s in (self.in_stream, self.out_stream):
-            if s is not None:
-                try:
-                    s.stop(); s.close()
-                except Exception:
-                    pass
+    @staticmethod
+    def _close_one(stream):
+        if stream is not None:
+            try:
+                stream.stop(); stream.close()
+            except Exception:
+                pass
+
+    def _close_input(self):
+        self._close_one(self.in_stream)
         self.in_stream = None
+
+    def _close_output(self):
+        self._close_one(self.out_stream)
         self.out_stream = None
 
+    def _close_streams(self):
+        self._close_input()
+        self._close_output()
+
     # -- public ---------------------------------------------------------
-    def start(self, in_dev, out_dev, strength=1.0, bypass=False, in_name='', out_name=''):
+    def start(self, in_dev, out_dev, strength=1.0, bypass=False,
+              in_name='', out_name='', on_demand=False,
+              demand_probe=None):
         import sounddevice as sd  # imported here so tests don't need it
         with self._lock:
             self.stop_locked()
@@ -622,11 +665,36 @@ class LiveEngine:
             self.processor = FrameProcessor(denoiser, strength, bypass)
             self._in_dev, self._out_dev = in_dev, out_dev
             self._in_name, self._out_name = in_name, out_name
+            self.on_demand = bool(on_demand)
+            self._demand_probe = demand_probe
+            self._gate = None
+            open_input = True
+            if self.on_demand:
+                from demand import DemandGate, virtual_mic_in_use
+                if self._demand_probe is None:
+                    self._demand_probe = virtual_mic_in_use
+                self._gate = DemandGate()
+                try:
+                    demand = self._demand_probe()
+                except Exception:
+                    demand = None
+                if demand is False:
+                    # Nobody is using the virtual mic: start idle,
+                    # real mic stays OFF (no Windows mic icon)
+                    # until an app asks for it.
+                    open_input = False
+                    self._gate.active = False
+                    self._gate.known = True
+                elif demand is True:
+                    self._gate.known = True
+                # demand None: detection unavailable -> always-on.
             try:
-                self._open_streams(sd, in_dev, out_dev)
+                self._open_streams(sd, in_dev, out_dev,
+                                   open_input=open_input)
             except Exception:
                 self.stop_locked()  # close denoiser, clear state
                 raise
+            self.capture_active = open_input
             self.running = True
             self._want_run = True
             self._watchdog = threading.Thread(
@@ -637,6 +705,7 @@ class LiveEngine:
         self._generation += 1
         self._want_run = False
         self.running = False
+        self.capture_active = False
         self._close_streams()
         if self.processor is not None and self.processor.denoiser is not None:
             try:
@@ -666,6 +735,13 @@ class LiveEngine:
         return self.processor.out_level if self.processor else 0.0
 
     @property
+    def mic_waiting(self):
+        """Running but real mic intentionally off until an app
+        uses the virtual mic (on-demand mode)."""
+        return bool(self.running and self.on_demand
+                    and not self.capture_active)
+
+    @property
     def vad(self):
         return self.processor.vad if self.processor else 0.0
 
@@ -685,21 +761,69 @@ class LiveEngine:
             return fallback
 
     # -- watchdog -------------------------------------------------------
+    def _demand_step(self, sd, gen):
+        """On-demand mic: open/close real-mic capture to match
+        whether another app is using the virtual mic. Returns
+        False when this watchdog generation is stale."""
+        if not self.on_demand or self._gate is None:
+            return True
+        try:
+            demand = self._demand_probe()
+        except Exception:
+            demand = None
+        want = self._gate.update(demand)
+        if want == self.capture_active:
+            return True
+        with self._lock:
+            if not self._want_run or gen != self._generation:
+                return False
+            if want and not self.capture_active:
+                in_dev = self._resolve(sd, self._in_name, 'in',
+                                       self._in_dev)
+                self._in_dev = in_dev
+                if self.ring is not None:
+                    self.ring.clear()
+                self._open_input(sd, in_dev)
+                self.capture_active = True
+            elif not want and self.capture_active:
+                self._close_input()
+                self.capture_active = False
+                if self.ring is not None:
+                    self.ring.clear()
+        return True
+
     def _watch(self, sd, gen):
-        """If callbacks stop (Bluetooth drop, device unplugged), reopen
-        the streams with backoff until the user presses Stop."""
+        """Poll on-demand mic state; if callbacks stop (Bluetooth
+        drop, device unplugged), reopen the streams with backoff
+        until the user presses Stop."""
         backoff = 1.0
         while self._want_run and gen == self._generation:
-            time.sleep(0.5)
+            time.sleep(0.25)
             if not self._want_run or gen != self._generation:
                 return
             try:
+                if not self._demand_step(sd, gen):
+                    return
+            except Exception:
+                # Mic open failed on resume (device busy/gone):
+                # mark inactive so we retry, with backoff outside
+                # any lock so Stop never freezes.
+                self.capture_active = False
+                if self._gate is not None:
+                    self._gate.active = False
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 5.0)
+                continue
+            try:
                 now = time.monotonic()
-                alive = (self.in_stream is not None and self.in_stream.active
-                         and self.out_stream is not None
-                         and self.out_stream.active
-                         and now - self._last_cb < 2.5
-                         and now - self._last_out_cb < 2.5)
+                out_alive = (self.out_stream is not None
+                             and self.out_stream.active
+                             and now - self._last_out_cb < 2.5)
+                in_alive = (not self.capture_active
+                            or (self.in_stream is not None
+                                and self.in_stream.active
+                                and now - self._last_cb < 2.5))
+                alive = out_alive and in_alive
             except Exception:
                 alive = False
             if alive:
@@ -719,7 +843,9 @@ class LiveEngine:
                     in_dev = self._resolve(sd, self._in_name, 'in', self._in_dev)
                     out_dev = self._resolve(sd, self._out_name, 'out', self._out_dev)
                     self._in_dev, self._out_dev = in_dev, out_dev
-                    self._open_streams(sd, in_dev, out_dev)
+                    self._open_streams(
+                        sd, in_dev, out_dev,
+                        open_input=self.capture_active)
                     self.reconnects += 1
                     self.on_status(
                         "Abar connect hoyeche. / Reconnected.", ok=True)

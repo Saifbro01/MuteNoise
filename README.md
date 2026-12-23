@@ -47,6 +47,11 @@ python demo_offline.py your-recording.mp3
   voice automatically. Stop/Exit restores your previous default mic.
   (An app with its own explicit mic choice keeps that choice - set it
   to Default or Mute Noise Microphone there.)
+- 🔇 **Mic only on when needed** (Advanced, on by default): your real
+  microphone stays OFF — no Windows mic-in-use icon — until an app
+  actually uses Mute Noise Microphone, then it turns on automatically
+  (and off again a few seconds after the app stops). Turn it off in
+  Advanced if you prefer always-on capture.
 - 🪟 Optional **Windows startup** (Advanced → *Windows start hole auto
   chalao*): at PC boot MuteNoise starts **hidden in the system tray**
   and begins cleaning your mic automatically — no window shown.
