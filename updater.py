@@ -11,7 +11,7 @@ check_for_update() returns None and the app carries on normally.
 import json
 import urllib.request
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")

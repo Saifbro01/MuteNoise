@@ -43,8 +43,13 @@ except Exception:  # old checkout without embedded assets: file fallback
 try:
     from updater import APP_VERSION, check_update_status
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.1.0"
+    APP_VERSION = "1.2.0"
     check_update_status = None
+
+try:
+    from default_mic import activate_default_mic, restore_default_mic
+except Exception:  # default-mic switching is best-effort, never block
+    activate_default_mic = restore_default_mic = None
 
 # ---------------------------------------------------------------- donate
 # Donation destination - edit here. Bangladesh: Bangla QR (bKash/Nagad/
@@ -66,13 +71,14 @@ STRINGS = {
         "status_off": "মাইক্রোফোন বেছে নিলেই অটো চালু হবে।",
         "status_stopped": "বন্ধ আছে। আবার চালু না করলে পেছনেও চলবে না।",
         "status_auto": "অটো-স্টার্ট হচ্ছে...",
-        "status_running": "চলছে! কল অ্যাপে মাইক হিসেবে 'Mute Noise Microphone' বেছে নাও (CABLE Output)।",
+        "status_running": "চলছে! 'Mute Noise Microphone' এখন উইন্ডোজের ডিফল্ট মাইক — সব অ্যাপে অটো ব্যবহার হবে।",
+        "status_running_manual": "চলছে! কল অ্যাপে মাইক হিসেবে 'Mute Noise Microphone' বেছে নাও (CABLE Output)।",
         "auto_fail": "অটো চালু হলো না। মাইক কানেক্ট করে আবার বেছে নাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
         "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
         "advanced": "বিস্তারিত",
         "mic_label": "মাইক্রোফোন বেছে নাও:",
-        "virtual_mic": "কল অ্যাপে মাইক: Mute Noise Microphone (CABLE Output)",
+        "virtual_mic": "ডিফল্ট মাইক হবে: Mute Noise Microphone (CABLE Output)",
         "refresh": "হালনাগাদ",
         "bypass": "বাইপাস (নয়েজ কমানো বন্ধ, আসল ভয়েস যাবে)",
         "win_startup": "উইন্ডোজ চালু হলে অটো চালাও",
@@ -104,13 +110,14 @@ STRINGS = {
         "status_off": "Select your microphone - it starts automatically.",
         "status_stopped": "Off. It will not run in the background until you press Start again.",
         "status_auto": "Auto-starting...",
-        "status_running": "Running! In your call app select 'Mute Noise Microphone' (CABLE Output) as the mic.",
+        "status_running": "Running! 'Mute Noise Microphone' is now the Windows default mic - every app uses it automatically.",
+        "status_running_manual": "Running! In your call app select 'Mute Noise Microphone' (CABLE Output) as the mic.",
         "auto_fail": "Auto-start failed. Connect your mic and select it again.",
         "strength": "Noise suppression strength:",
         "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
         "advanced": "Advanced",
         "mic_label": "Select microphone:",
-        "virtual_mic": "Call-app mic: Mute Noise Microphone (CABLE Output)",
+        "virtual_mic": "Becomes default mic: Mute Noise Microphone (CABLE Output)",
         "refresh": "Refresh",
         "bypass": "Bypass (suppression off, raw voice passes through)",
         "win_startup": "Start automatically with Windows (opens at PC boot)",
@@ -723,6 +730,8 @@ class App(tk.Tk):
                 self.settings.get("startup_auto_enabled")),
             "minimize_to_tray": bool(self.tray_var.get()),
             "language": self.lang,
+            "previous_default_mic_ids": dict(
+                self.settings.get("previous_default_mic_ids") or {}),
         })
         save_settings(self.settings)
 
@@ -806,9 +815,34 @@ class App(tk.Tk):
             pass
         self._set_windows_startup(False)
 
+    def _activate_default_mic(self):
+        """Make Mute Noise Microphone the Windows default mic so
+        every app uses the clean voice automatically. Best-effort:
+        False means the user picks it manually in call apps."""
+        if activate_default_mic is None:
+            return False
+        try:
+            ok, previous = activate_default_mic(
+                self.settings.get("previous_default_mic_ids") or {})
+            self.settings["previous_default_mic_ids"] = previous
+            return bool(ok)
+        except Exception:
+            return False
+
+    def _restore_default_mic(self):
+        if restore_default_mic is None:
+            return
+        try:
+            if restore_default_mic(
+                    self.settings.get("previous_default_mic_ids")):
+                self.settings["previous_default_mic_ids"] = {}
+        except Exception:
+            pass
+
     def _start_stop(self, auto=False):
         if self.running:
             self.engine.stop()
+            self._restore_default_mic()
             restore_virtual_mic_name(self.settings.get("virtual_mic_original"))
             self._turn_off_autostart()
             self._save()
@@ -832,6 +866,7 @@ class App(tk.Tk):
             return
         self._autostart = True
         original = rename_virtual_mic()
+        default_ok = self._activate_default_mic()
         if original and not self.settings.get("virtual_mic_original"):
             self.settings["virtual_mic_original"] = original
         # First Start ever: turn on Windows auto-start too, so next
@@ -844,7 +879,9 @@ class App(tk.Tk):
                 self.win_startup_var.set(True)
         self._save()
         self._set_running_ui(True)
-        self.status.config(text=self.S("status_running"), fg="green")
+        self.status.config(
+            text=self.S("status_running" if default_ok
+                        else "status_running_manual"), fg="green")
 
     def _engine_status(self, msg, ok=True):
         # Called from the watchdog thread. Tkinter is NOT thread-safe, so
@@ -982,6 +1019,7 @@ class App(tk.Tk):
         # Exit is an explicit OFF (unlike X = minimize to tray):
         # no background run, no Windows boot autostart, file unlocked
         # so the old app can be deleted/uninstalled.
+        self._restore_default_mic()
         restore_virtual_mic_name(
             getattr(self, "settings", {}).get("virtual_mic_original"))
         self._turn_off_autostart()

@@ -349,6 +349,30 @@ def test_start_stop_cycle():
     assert a.in_box.kw["state"] == "readonly"
 
 
+def test_start_sets_default_mic_stop_restores_it():
+    a = _make_app()
+    calls = []
+    orig_act = app_mod.activate_default_mic
+    orig_res = app_mod.restore_default_mic
+    app_mod.activate_default_mic = lambda prev: (
+        calls.append(("activate", prev)) or (True, {"0": "real-mic"}))
+    app_mod.restore_default_mic = lambda prev: (
+        calls.append(("restore", prev)) or True)
+    try:
+        _saved.clear()
+        a._start_stop()
+        assert a.running
+        assert "default mic" in a.status.kw["text"]
+        assert _saved[-1]["previous_default_mic_ids"] == {"0": "real-mic"}
+        a._start_stop()  # Stop restores previous default
+        assert calls == [("activate", {}),
+                         ("restore", {"0": "real-mic"})], calls
+        assert _saved[-1]["previous_default_mic_ids"] == {}
+    finally:
+        app_mod.activate_default_mic = orig_act
+        app_mod.restore_default_mic = orig_res
+
+
 def test_autostart_remembers_last_devices_and_starts():
     # Previously running with Realtek mic + Speakers output (early
     # test): mic is remembered, but output must switch to CABLE Input

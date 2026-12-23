@@ -11,7 +11,7 @@ release exists. There is also a **Check for updates** button in the app.
    - `updater.py` → `APP_VERSION`
    - `installer.iss` → `MyAppVersion`
    - `version_info.txt` → file/prod version
-2. Run tests: `python test_updater.py && python test_app_gui.py && python test_engine.py`
+2. Run tests: `python test_updater.py && python test_default_mic.py && python test_app_gui.py && python test_engine.py`
 3. Push the code to `main`.
 4. Create a version tag and push it, e.g.:
    ```

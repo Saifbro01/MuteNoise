@@ -42,6 +42,11 @@ python demo_offline.py your-recording.mp3
 - 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
 - 💾 Select your microphone only - output is automatic. Remembers mic/strength — after the first **Start** it
   auto-starts on launch with the same settings (Stop turns that off)
+- 🎤 On Start, **Mute Noise Microphone becomes the Windows default
+  microphone**, so every app using the system default gets your clean
+  voice automatically. Stop/Exit restores your previous default mic.
+  (An app with its own explicit mic choice keeps that choice - set it
+  to Default or Mute Noise Microphone there.)
 - 🪟 Optional **Windows startup** (Advanced → *Windows start hole auto
   chalao*): at PC boot MuteNoise starts **hidden in the system tray**
   and begins cleaning your mic automatically — no window shown.
@@ -77,9 +82,11 @@ You only need **VB-CABLE** (free virtual mic driver): the installer
 checks for it and offers the official download page if missing
 (https://vb-audio.com/Cable/ — extract, right-click
 `VBCABLE_Setup_x64.exe` → **Run as administrator**, restart PC).
-Then open MuteNoise from the Desktop icon and press the big
-**Start** button. In Zoom/Discord/Meet, set the microphone to
-**`Mute Noise Microphone`** (shown as `CABLE Output` if Windows rename needs admin). Settings are saved in `%APPDATA%\MuteNoise\`,
+Then open MuteNoise from the Desktop icon, select your microphone
+(it starts automatically) or press the big **Start** button.
+**Mute Noise Microphone** (shown as `CABLE Output` if Windows rename
+needs admin) becomes the Windows default mic, so Zoom/Discord/Meet
+use it automatically when set to the system default. Settings are saved in `%APPDATA%\MuteNoise\`,
 never next to the exe.
 
 > ⚠️ **Windows SmartScreen warning / "Windows protected your PC"**
@@ -123,9 +130,13 @@ Need manual device choice, bypass or level meters? Press
 **Advanced / Bistarito**.
 
 ### Step 4: Use it in your app
-In Zoom / Discord / Google Meet / Messenger settings, set the
-microphone to **`Mute Noise Microphone`** (shown as `CABLE Output` if Windows rename needs admin). Done — the other side now hears
-your clean voice.
+MuteNoise sets **`Mute Noise Microphone`** (shown as `CABLE Output`
+if Windows rename needs admin) as the Windows default microphone
+while it runs, so Zoom / Discord / Google Meet / Messenger use your
+clean voice automatically when their mic is set to Default. If an
+app has a specific mic chosen, change it to Default or
+Mute Noise Microphone once. Pressing Stop/Exit restores your
+previous default mic.
 
 ### Building the .exe yourself
 The exe is built by GitHub Actions on a Windows runner

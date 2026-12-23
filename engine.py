@@ -327,6 +327,7 @@ DEFAULT_SETTINGS = {
     "minimize_to_tray": True,
     "language": "en",
     "virtual_mic_original": "",
+    "previous_default_mic_ids": {},
     "settings_version": 2,
 }
 
@@ -358,6 +359,11 @@ def _clean_settings(saved):
     data["settings_version"] = 2
     if saved.get("language") in ("bn", "en"):
         data["language"] = saved["language"]
+    saved_defaults = saved.get("previous_default_mic_ids")
+    if isinstance(saved_defaults, dict):
+        data["previous_default_mic_ids"] = {
+            str(k): v for k, v in saved_defaults.items()
+            if isinstance(v, str) and v}
     for key in ("bypass", "autostart", "windows_startup",
                 "startup_auto_enabled", "minimize_to_tray"):
         if isinstance(saved.get(key), bool):
