@@ -221,6 +221,71 @@ class JitterBuffer:
         self.primed = False
 
 
+# ---------------------------------------------------------------- voice gain
+class VoiceGain:
+    """Automatic voice level normalization (AGC), frame by frame.
+
+    Old behaviour was boost-only and very slow, so a quiet Bluetooth
+    mic stayed quiet for seconds and a loud mic clipped. This version:
+    - targets speech RMS ~0.12 (-18 dBFS), the level call apps like;
+    - boosts quiet mics up to 10x AND turns loud mics down to 0.3x;
+    - learns the room noise floor and only adapts on speech-like
+      frames, so pauses/fan noise are never pumped up;
+    - holds gain through pauses (no breathing/pumping);
+    - ramps gain smoothly across each 10ms frame (no clicks/zipper).
+    """
+
+    TARGET_RMS = 0.12
+    MIN_GAIN = 0.3
+    MAX_GAIN = 10.0
+
+    def __init__(self):
+        self.gain = 1.0
+        self.noise_floor = 0.002
+        self.level = 0.0  # smoothed speech RMS estimate
+
+    @staticmethod
+    def _rms(x):
+        return float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) \
+            if len(x) else 0.0
+
+    def process_frame(self, frame):
+        """One 480-sample frame in, gain-normalized frame out."""
+        x = np.asarray(frame, dtype=np.float32).reshape(-1)
+        rms = self._rms(x)
+        # Speech-like? Clearly above the learned noise floor.
+        gate = max(0.004, self.noise_floor * 2.5)
+        if rms > gate:
+            # Speech level estimate: react fast when voice gets
+            # louder (protects from clipping), slow when quieter
+            # (a soft word must not slam the gain up).
+            coef = 0.25 if rms > self.level else 0.03
+            self.level += (rms - self.level) * coef \
+                if self.level else rms
+            want = min(self.MAX_GAIN,
+                       max(self.MIN_GAIN, self.TARGET_RMS / self.level))
+            # Gain down (loud) faster than gain up (quiet).
+            step = 0.10 if want < self.gain else 0.03
+            new_gain = self.gain + (want - self.gain) * step
+        else:
+            # Pause / room noise: learn the floor, hold the gain.
+            # Floor falls fast, rises very slowly so speech tails
+            # do not teach it that voice is "noise".
+            if rms < self.noise_floor:
+                self.noise_floor += (rms - self.noise_floor) * 0.2
+            else:
+                self.noise_floor += (rms - self.noise_floor) * 0.005
+            self.noise_floor = min(max(self.noise_floor, 0.0002), 0.05)
+            new_gain = self.gain
+        if new_gain == self.gain or len(x) == 0:
+            self.gain = new_gain
+            return (x * self.gain).astype(np.float32)
+        ramp = np.linspace(self.gain, new_gain, len(x),
+                           dtype=np.float32)
+        self.gain = new_gain
+        return (x * ramp).astype(np.float32)
+
+
 # ---------------------------------------------------------------- processor
 class FrameProcessor:
     """Buffers arbitrary chunks into 480-sample RNNoise frames at 48kHz."""
@@ -230,10 +295,14 @@ class FrameProcessor:
         self.strength = float(strength)
         self.bypass = bool(bypass)
         self._pending = np.zeros(0, dtype=np.float32)
-        self._gain = 1.0  # AGC: quiet Bluetooth mics get boosted
+        self.voice_gain = VoiceGain()
         self.vad = 0.0
         self.in_level = 0.0
         self.out_level = 0.0
+
+    @property
+    def gain(self):
+        return self.voice_gain.gain
 
     @staticmethod
     def _rms(x):
@@ -257,19 +326,17 @@ class FrameProcessor:
         if self.bypass:
             out = ready.copy()  # true bypass: untouched original voice
         else:
-            # AGC (boost only): a quiet Hands-Free mic can sit at RMS
-            # 0.01, which RNNoise and call apps treat as near-silence.
-            # Slowly raise gain toward RMS ~0.09, max 6x, never pump
-            # up pure silence, never attenuate a loud mic.
-            rms = self._rms(ready)
-            if rms > 0.003:
-                want = min(6.0, max(1.0, 0.09 / rms))
-                # fast-ish attack, slow release, per 10ms frame chunk
-                step = 0.05 if want > self._gain else 0.005
-                self._gain += (want - self._gain) * min(1.0, step * n_frames)
-            boosted = ready * self._gain
+            # Voice gain first, per frame: RNNoise and call apps both
+            # work best when speech arrives at a steady level,
+            # whether the mic is a whisper-quiet headset or a loud
+            # laptop mic next to the user's mouth.
+            boosted = np.concatenate([
+                self.voice_gain.process_frame(
+                    ready[i:i + FRAME])
+                for i in range(0, len(ready), FRAME)])
             if self.denoiser is None or self.strength <= 0.001:
-                # Strength 0 = original voice (boosted), NEVER silence.
+                # Strength 0 = original voice (level-normalized),
+                # NEVER silence.
                 out = boosted
             else:
                 self.denoiser.strength = self.strength
@@ -288,6 +355,35 @@ class FrameProcessor:
         if len(out):
             self.out_level = max(self._rms(out), self.out_level * 0.7)
         return out
+
+
+def process_recording(samples, sample_rate, strength=1.0, denoiser=None):
+    """Noise-test helper: process a whole recording offline.
+
+    Returns (before, after) mono float32 @48kHz, same length, so the
+    app can play the raw mic recording and the cleaned version back
+    to back. Uses the exact live pipeline (voice gain + RNNoise +
+    dry floor + limiter), just not in real time."""
+    x = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if int(sample_rate) != SR:
+        x = Resampler(int(sample_rate), SR).process(x)
+    before = np.clip(x, -1.0, 1.0).astype(np.float32)
+    proc = FrameProcessor(denoiser, strength=float(strength))
+    # Pad so the last partial frame is processed too, then trim.
+    pad = (-len(before)) % FRAME
+    padded = np.concatenate([before, np.zeros(pad, dtype=np.float32)]) \
+        if pad else before
+    # Feed in small chunks: FrameProcessor caps its pending buffer
+    # (live stall protection), a whole recording at once would be
+    # truncated to the last half second.
+    after = np.concatenate([
+        proc.process(padded[i:i + FRAME * 10])
+        for i in range(0, len(padded), FRAME * 10)])[:len(before)] \
+        if len(padded) else padded
+    if len(after) < len(before):  # defensive: never return short
+        after = np.concatenate(
+            [after, np.zeros(len(before) - len(after), dtype=np.float32)])
+    return before, after.astype(np.float32)
 
 
 # ---------------------------------------------------------------- settings

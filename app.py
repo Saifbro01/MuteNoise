@@ -29,10 +29,12 @@ except Exception:  # pragma: no cover - shown to user in GUI
     sd = None
 
 try:
-    from engine import LiveEngine, load_settings, match_device, save_settings
+    from engine import (LiveEngine, load_settings, match_device,
+                        process_recording, save_settings)
     _ENGINE_ERROR = None
 except Exception as _e:  # e.g. numpy missing: show a dialog, not a traceback
     LiveEngine = load_settings = match_device = save_settings = None
+    process_recording = None
     _ENGINE_ERROR = _e
 
 
@@ -45,8 +47,13 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.5.0"
+    APP_VERSION = "1.6.0"
     check_update_status = download_update = launch_installer = None
+
+try:
+    from rnnoise import RNNoise
+except Exception:
+    RNNoise = None
 
 try:
     from default_mic import activate_default_mic, restore_default_mic
@@ -118,6 +125,16 @@ STRINGS = {
         "update_downloading": "আপডেট ডাউনলোড হচ্ছে… {pct}%",
         "update_installing": "ডাউনলোড শেষ! ইনস্টল হচ্ছে, অ্যাপ আবার খুলবে…",
         "update_download_fail": "ডাউনলোড হলো না। ইন্টারনেট চেক করে আবার চেষ্টা করো।",
+        "noise_test": "🎙 নয়েজ টেস্ট",
+        "test_title": "নয়েজ টেস্ট",
+        "test_hint": "৫ সেকেন্ড রেকর্ড করো — কথা বলো, আশেপাশে নয়েজ থাকলেও চলবে। তারপর আগের আর পরিষ্কারটা শুনে তুলনা করো।",
+        "test_record": "● ৫ সেকেন্ড রেকর্ড করো",
+        "test_recording": "রেকর্ড হচ্ছে… {s}",
+        "test_processing": "পরিষ্কার করা হচ্ছে…",
+        "test_done": "হয়ে গেছে! দুটোই শুনে দেখো।",
+        "test_play_before": "▶ আগেরটা (আসল মাইক)",
+        "test_play_after": "▶ পরিষ্কারটা (MuteNoise)",
+        "test_fail": "রেকর্ড হলো না। মাইক কানেক্ট আছে কিনা দেখে আবার চেষ্টা করো।",
     },
     "en": {
         "subtitle": "Remove mic noise, send clean voice",
@@ -170,6 +187,16 @@ STRINGS = {
         "update_downloading": "Downloading update… {pct}%",
         "update_installing": "Downloaded! Installing — the app will reopen…",
         "update_download_fail": "Download failed. Check your internet and try again.",
+        "noise_test": "🎙 Noise test",
+        "test_title": "Noise test",
+        "test_hint": "Record 5 seconds - talk normally, background noise is fine. Then listen to before vs cleaned and compare.",
+        "test_record": "● Record 5 seconds",
+        "test_recording": "Recording… {s}",
+        "test_processing": "Cleaning…",
+        "test_done": "Done! Listen to both and compare.",
+        "test_play_before": "▶ Before (raw mic)",
+        "test_play_after": "▶ After (MuteNoise)",
+        "test_fail": "Recording failed. Check your mic is connected and try again.",
     },
 }
 
@@ -416,6 +443,13 @@ class App(tk.Tk):
         self.hint_label.pack(anchor="w", **pad)
         self.simple_meter = ttk.Progressbar(self, maximum=100)
         self.simple_meter.pack(fill="x", padx=14, pady=(2, 6))
+        self._test_win = None
+        self._test_before = None
+        self._test_after = None
+        self._test_recording = False
+        self.test_btn = tk.Button(self, text="",
+                                  command=self._open_noise_test)
+        self.test_btn.pack(padx=14, pady=(0, 2))
 
         bottom = tk.Frame(self)
         bottom.pack(side="bottom", fill="x", padx=14, pady=10)
@@ -815,6 +849,7 @@ class App(tk.Tk):
         self.out_level_label.config(text=self.S("out_level"))
         self.vad_label.config(text=self.S("vad") + "-", fg="gray")
         self.donate_btn.config(text=self.S("donate"))
+        self.test_btn.config(text=self.S("noise_test"))
         self.check_update_btn.config(text=self.S("check_update"))
         if self._update_info:
             self.update_btn.config(text=self.S("update_available").format(
@@ -864,6 +899,9 @@ class App(tk.Tk):
         update_win = getattr(self, "_update_dialog", None)
         if update_win is not None:
             roots.append(update_win)
+        test_win = getattr(self, "_test_win", None)
+        if test_win is not None:
+            roots.append(test_win)
         for root in roots:
             try:
                 root.config(bg=t["bg"])
@@ -1039,6 +1077,146 @@ class App(tk.Tk):
         show("mfs_qr")
 
     # ------------------------------------------------------------ devices
+    # ------------------------------------------------------------ noise test
+    def _open_noise_test(self):
+        """Record 5s from the selected mic, play raw vs cleaned."""
+        if sd is None or process_recording is None:
+            messagebox.showinfo("MuteNoise", self.S("test_fail"))
+            return
+        if self._test_win is not None:
+            try:
+                self._test_win.lift()
+                return
+            except Exception:
+                self._test_win = None
+        win = tk.Toplevel(self)
+        self._test_win = win
+        win.title(self.S("test_title"))
+        win.geometry("400x300")
+        win.resizable(False, False)
+        tk.Label(win, text=self.S("test_title"),
+                 font=("Segoe UI", 15, "bold")).pack(pady=(14, 4))
+        tk.Label(win, text=self.S("test_hint"), wraplength=360,
+                 justify="center").pack(padx=16, pady=4)
+        self._test_status = tk.Label(win, text="", fg="gray",
+                                     wraplength=360, justify="center")
+        self._test_status.pack(padx=16, pady=6)
+        self._test_record_btn = tk.Button(
+            win, text=self.S("test_record"),
+            font=("Segoe UI", 11, "bold"), bg="#c0392b", fg="white",
+            activebackground="#96281b", activeforeground="white",
+            command=self._start_noise_test)
+        self._test_record_btn.pack(pady=6)
+        row = tk.Frame(win)
+        row.pack(pady=6)
+        self._test_before_btn = tk.Button(
+            row, text=self.S("test_play_before"), state="disabled",
+            command=lambda: self._play_test(self._test_before))
+        self._test_before_btn.pack(side="left", padx=4)
+        self._test_after_btn = tk.Button(
+            row, text=self.S("test_play_after"), state="disabled",
+            command=lambda: self._play_test(self._test_after))
+        self._test_after_btn.pack(side="left", padx=4)
+        tk.Button(win, text=self.S("close"),
+                  command=self._close_noise_test).pack(pady=10)
+        win.protocol("WM_DELETE_WINDOW", self._close_noise_test)
+        self._apply_theme()
+
+    def _close_noise_test(self):
+        try:
+            sd.stop()
+        except Exception:
+            pass
+        win, self._test_win = self._test_win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _start_noise_test(self):
+        if self._test_recording:
+            return
+        try:
+            (in_dev, _in_name), _out = self._selected()
+        except Exception:
+            self._test_status.config(text=self.S("test_fail"), fg="red")
+            return
+        self._test_recording = True
+        self._test_record_btn.config(state="disabled")
+        self._test_before_btn.config(state="disabled")
+        self._test_after_btn.config(state="disabled")
+        strength = self.strength_var.get() / 100.0
+        for left in (5, 4, 3, 2, 1):
+            self.after((5 - left) * 1000, lambda s=left:
+                       self._test_status.config(
+                           text=self.S("test_recording").format(s=s),
+                           fg="red"))
+
+        def work():
+            try:
+                sr = 48000
+                try:
+                    info = sd.query_devices(in_dev)
+                    sr = int(info.get("default_samplerate") or 48000)
+                    if not 8000 <= sr <= 192000:
+                        sr = 48000
+                except Exception:
+                    pass
+                rec = sd.rec(int(5 * sr), samplerate=sr, channels=1,
+                             device=in_dev, dtype="float32")
+                sd.wait()
+                x = rec.reshape(-1)
+                denoiser = RNNoise(strength=strength) \
+                    if RNNoise is not None else None
+                try:
+                    before, after = process_recording(
+                        x, sr, strength=strength, denoiser=denoiser)
+                finally:
+                    if denoiser is not None:
+                        denoiser.close()
+                self.after(0, lambda: self._noise_test_done(before, after))
+            except Exception:
+                self.after(0, self._noise_test_failed)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _noise_test_done(self, before, after):
+        self._test_recording = False
+        self._test_before, self._test_after = before, after
+        if self._test_win is None:
+            return
+        self._test_status.config(text=self.S("test_done"), fg="green")
+        self._test_record_btn.config(state="normal")
+        self._test_before_btn.config(state="normal")
+        self._test_after_btn.config(state="normal")
+
+    def _noise_test_failed(self):
+        self._test_recording = False
+        if self._test_win is None:
+            return
+        self._test_status.config(text=self.S("test_fail"), fg="red")
+        self._test_record_btn.config(state="normal")
+
+    def _play_test(self, audio):
+        if audio is None or sd is None:
+            return
+        # Play on speakers/headphones, never into CABLE Input.
+        out_dev = None
+        for idx, name in getattr(self, "out_devs", []):
+            if not is_virtual_device(name):
+                out_dev = idx
+                break
+
+        def work():
+            try:
+                sd.stop()
+                sd.play(audio, 48000, device=out_dev)
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _toggle_advanced(self):
         self.advanced_open = not self.advanced_open
         if self.advanced_open:

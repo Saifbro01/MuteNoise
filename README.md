@@ -64,6 +64,11 @@ python demo_offline.py your-recording.mp3
 - 🔒 Your voice never leaves your PC (only an update check touches the internet)
 - ⬆️ In-app updates: Skip/Update dialog with release notes, downloads
   and installs inside the app — no GitHub visit needed
+- 🎙 **Noise test**: record 5 seconds, then play **Before** (raw mic)
+  vs **After** (MuteNoise cleaned) and hear the difference yourself
+- 🔊 **Smart voice gain**: quiet mics are boosted and loud mics are
+  turned down automatically to a steady call level — gain holds
+  through pauses, so room noise is never pumped up
 
 ## Dark mode & animation / ডার্ক মোড ও অ্যানিমেশন
 

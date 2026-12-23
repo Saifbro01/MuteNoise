@@ -126,6 +126,12 @@ class FakeTk(FakeWidget):
     def minsize(self, w, h):
         self.kw["minsize"] = (w, h)
 
+    def resizable(self, w, h):
+        self.kw["resizable"] = (w, h)
+
+    def lift(self):
+        self.kw["lifted"] = True
+
     def after(self, ms, cb):
         self._after_seq += 1
         self._after[self._after_seq] = cb
@@ -954,3 +960,63 @@ def test_mic_on_demand_default_on_waiting_status_and_toggle():
     a._on_demand_toggle()
     assert a.running and a.engine.on_demand is False
     assert _saved[-1]["mic_on_demand"] is False
+
+
+def test_noise_test_record_play_before_after():
+    import numpy as _np
+    a = _make_app()
+    assert "Noise test" in a.test_btn.kw["text"]
+    played = []
+    recorded = {}
+    def fake_rec(frames, samplerate=None, channels=1, device=None,
+                 dtype=None):
+        recorded.update(frames=frames, sr=samplerate, device=device)
+        t = _np.arange(frames) / samplerate
+        return (_np.sin(2 * _np.pi * 220 * t) * 0.05).reshape(-1, 1) \
+            .astype(_np.float32)
+    app_mod.sd.rec = fake_rec
+    app_mod.sd.wait = lambda: None
+    app_mod.sd.stop = lambda: None
+    app_mod.sd.play = lambda audio, sr, device=None: played.append(
+        (len(audio), sr, device))
+    class FakeRN:
+        def __init__(self, strength=1.0):
+            self.strength = strength
+            self.last_vad = 0.9
+        def process(self, x):
+            return (x * 0.5).astype(_np.float32)
+        def close(self):
+            pass
+    orig_rn = app_mod.RNNoise
+    app_mod.RNNoise = FakeRN
+    try:
+        a._open_noise_test()
+        assert a._test_win is not None
+        a._start_noise_test()
+        # recording runs in a thread; wait for done callback state
+        import time as _t
+        for _ in range(100):
+            for cb in list(a._after.values()):
+                cb()
+            a._after.clear()
+            if not a._test_recording and a._test_after is not None:
+                break
+            _t.sleep(0.05)
+        assert a._test_before is not None and a._test_after is not None
+        assert len(a._test_before) == len(a._test_after) > 0
+        assert recorded["frames"] == 5 * recorded["sr"]
+        a._play_test(a._test_before)
+        a._play_test(a._test_after)
+        for _ in range(100):
+            if len(played) >= 2:
+                break
+            _t.sleep(0.05)
+        assert len(played) == 2
+        assert all(sr == 48000 for _n, sr, _d in played)
+        # playback must not go into CABLE Input (virtual)
+        cable = [i for i, n in a.out_devs if "cable" in n.lower()]
+        assert all(d not in cable for _n, _sr, d in played)
+        a._close_noise_test()
+        assert a._test_win is None
+    finally:
+        app_mod.RNNoise = orig_rn

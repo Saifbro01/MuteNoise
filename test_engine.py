@@ -48,17 +48,19 @@ def test_frame_processor_buffers_partial_chunks():
     assert len(p.process(np.ones(100, dtype=np.float32))) == 0
     out = p.process(np.ones(FRAME, dtype=np.float32))
     assert len(out) == FRAME
-    # fake denoiser halved it, 10% dry floor, soft limiter
-    assert np.allclose(out, np.tanh(0.55), atol=1e-6)
+    # fake denoiser halved it, 10% dry floor, soft limiter; voice
+    # gain starts turning this very loud (RMS 1.0) signal down.
+    assert 0.35 < float(np.mean(out)) < float(np.tanh(0.55))
     assert p.vad == 0.9
 
 
 def test_bypass_and_zero_strength():
     x = np.ones(FRAME * 2, dtype=np.float32) * 0.25
     assert np.allclose(FrameProcessor(FakeDenoiser(), bypass=True).process(x), x)
-    # Strength 0 = original voice, never silence (soft limiter only).
+    # Strength 0 = original voice, never silence (voice gain +
+    # soft limiter only; RMS 0.25 is loud, so gain eases down).
     out0 = FrameProcessor(FakeDenoiser(), strength=0).process(x)
-    assert np.allclose(out0, np.tanh(x), atol=1e-6)
+    assert float(np.max(out0)) <= float(np.tanh(0.25)) + 1e-6
     assert np.max(np.abs(out0)) > 0.2
 
 
@@ -405,3 +407,46 @@ def test_settings_mic_on_demand_roundtrip():
         {"mic_on_demand": False})["mic_on_demand"] is False
     assert _clean_settings(
         {"mic_on_demand": "yes"})["mic_on_demand"] is True
+
+
+def test_voice_gain_normalizes_quiet_and_loud():
+    from engine import VoiceGain
+    t = np.arange(48000 * 3) / 48000
+    for amp, lo, hi in ((0.02, 0.06, 0.20), (0.8, 0.05, 0.25)):
+        vg = VoiceGain()
+        x = (np.sin(2 * np.pi * 220 * t) * amp).astype(np.float32)
+        out = np.concatenate([vg.process_frame(x[i:i + FRAME])
+                              for i in range(0, len(x), FRAME)])
+        rms = float(np.sqrt(np.mean(out[-48000:] ** 2)))
+        assert lo < rms < hi, (amp, rms, vg.gain)
+
+
+def test_voice_gain_holds_through_pause_no_pumping():
+    from engine import VoiceGain
+    vg = VoiceGain()
+    t = np.arange(48000) / 48000
+    voice = (np.sin(2 * np.pi * 220 * t) * 0.02).astype(np.float32)
+    for i in range(0, len(voice), FRAME):
+        vg.process_frame(voice[i:i + FRAME])
+    gain_after_voice = vg.gain
+    assert gain_after_voice > 2.0  # quiet mic boosted
+    noise = (np.random.default_rng(3).standard_normal(48000)
+             * 0.001).astype(np.float32)
+    out = np.concatenate([vg.process_frame(noise[i:i + FRAME])
+                          for i in range(0, len(noise), FRAME)])
+    # Gain held (not pumped up by silence) and noise stays quiet.
+    assert abs(vg.gain - gain_after_voice) < 0.01
+    assert float(np.sqrt(np.mean(out ** 2))) < 0.01
+
+
+def test_process_recording_before_after_same_length():
+    from engine import process_recording
+    t = np.arange(16000 * 2) / 16000  # Bluetooth-rate recording
+    x = (np.sin(2 * np.pi * 220 * t) * 0.02).astype(np.float32)
+    before, after = process_recording(x, 16000, strength=1.0,
+                                      denoiser=FakeDenoiser())
+    assert len(before) == len(after)
+    assert abs(len(before) - 96000) < 200
+    # quiet voice normalized up in the cleaned version
+    assert float(np.sqrt(np.mean(after[-24000:] ** 2))) > \
+        float(np.sqrt(np.mean(before[-24000:] ** 2)))

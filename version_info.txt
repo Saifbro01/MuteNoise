@@ -19,12 +19,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'Saifullah Al Saif'),
          StringStruct('FileDescription', 'MuteNoise - live mic noise suppression for any Windows PC'),
-         StringStruct('FileVersion', '1.5.0.0'),
+         StringStruct('FileVersion', '1.6.0.0'),
          StringStruct('InternalName', 'MuteNoise'),
          StringStruct('LegalCopyright', 'Copyright (c) 2026 Saifullah Al Saif. MIT License.'),
          StringStruct('OriginalFilename', 'MuteNoise.exe'),
          StringStruct('ProductName', 'MuteNoise'),
-         StringStruct('ProductVersion', '1.5.0.0')])
+         StringStruct('ProductVersion', '1.6.0.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
