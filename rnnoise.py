@@ -67,6 +67,7 @@ class RNNoise:
         self.strength = float(strength)
         self.last_vad = 0.0
         self._in = np.zeros(FRAME, dtype=np.float32)
+        self._dry_queue = np.zeros(2 * FRAME, dtype=np.float32)
         self._out = np.zeros(FRAME, dtype=np.float32)
 
     def process_frame(self, frame_float):
@@ -80,11 +81,17 @@ class RNNoise:
             self.state, self._out.ctypes.data, self._in.ctypes.data)
         self.last_vad = float(vad)
         wet = self._out / 32768.0
+        # RNNoise output is delayed TWO frames (20ms), so dry
+        # mixed back must be delayed two frames too - mixing the
+        # current frame comb-filters the voice into a robot.
+        dry = self._dry_queue[:FRAME].copy()
+        self._dry_queue = np.concatenate(
+            [self._dry_queue[FRAME:], x])
         if self.strength >= 0.999:
             return wet.copy(), float(vad)
         if self.strength <= 0.001:
-            return x.copy(), float(vad)
-        return (x * (1 - self.strength) + wet * self.strength).astype(np.float32), float(vad)
+            return dry.copy(), float(vad)
+        return (dry * (1 - self.strength) + wet * self.strength).astype(np.float32), float(vad)
 
     def process(self, audio_float):
         """Whole signal (mono float32 [-1,1] @48kHz) -> denoised. Pads to frame multiple."""

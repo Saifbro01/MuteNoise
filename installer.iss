@@ -7,7 +7,7 @@
 ; code-signing certificate (future step). Users: More info > Run anyway.
 
 #define MyAppName "MuteNoise"
-#define MyAppVersion "1.7.0"
+#define MyAppVersion "1.8.0"
 #define MyAppPublisher "Saifullah Al Saif"
 #define MyAppURL "https://github.com/Saifbro01/MuteNoise"
 #define MyAppExeName "MuteNoise.exe"

@@ -664,24 +664,27 @@ def test_corrupt_settings_never_crash():
            "autostart": "yes", "windows_startup": 1}
     clean = _clean_settings(bad)
     assert clean["input_device_name"] == ""
-    assert clean["strength"] == 100 and clean["bypass"] is False
+    assert clean["strength"] == 75 and clean["bypass"] is False
     assert clean["autostart"] is False
     assert clean["windows_startup"] is False
     assert _clean_settings({"autostart": True})["autostart"] is True
     assert _clean_settings({})["language"] == "en"
     assert _clean_settings({"language": "en"})["language"] == "en"
     assert _clean_settings({"language": "xx"})["language"] == "en"
-    assert _clean_settings({"strength": 9999})["strength"] == 100
-    # old-version 0/negative migrates to 100 (stuck-slider fix)
-    assert _clean_settings({"strength": -5})["strength"] == 100
-    assert _clean_settings({"strength": 0, "settings_version": 2})["strength"] == 0
-    assert _clean_settings("not a dict")["strength"] == 100
+    # clamped, then old robotic >=95 default migrates to 75
+    assert _clean_settings({"strength": 9999})["strength"] == 75
+    assert _clean_settings(
+        {"strength": 100, "settings_version": 3})["strength"] == 100
+    # old-version 0/negative migrates to 75 (stuck-slider fix)
+    assert _clean_settings({"strength": -5})["strength"] == 75
+    assert _clean_settings({"strength": 0, "settings_version": 3})["strength"] == 0
+    assert _clean_settings("not a dict")["strength"] == 75
     with tempfile.NamedTemporaryFile("w", suffix=".json",
                                      delete=False) as f:
         f.write("{broken json")
         path = f.name
     try:
-        assert load_settings(path=path)["strength"] == 100
+        assert load_settings(path=path)["strength"] == 75
     finally:
         os.remove(path)
 

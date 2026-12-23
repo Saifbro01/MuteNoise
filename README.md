@@ -144,7 +144,7 @@ next to `app.py` and shows a dialog — run `setup.bat` again.
 MuteNoise auto-detects your mic (Bluetooth **"Hands-Free"** headset
 preferred) and sends clean voice to **`CABLE Input`** — the selected
 devices are shown in small text under the button. Adjust the strength
-slider if your voice sounds robotic (70–80%).
+slider if needed — 75% (the default) keeps your voice natural.
 Need manual device choice, bypass or level meters? Press
 **Advanced / Bistarito**.
 
@@ -192,7 +192,7 @@ a driver.
 
 - **CABLE Input দেখা যাচ্ছে না:** VB-CABLE install করে PC restart দাও,
   তারপর MuteNoise-এ **Advanced / Bistarito** খুলে **Refresh** চাপ দাও।
-- **Voice robot-এর মতো শোনাচ্ছে:** Strength slider 70–80% করে দাও।
+- **Voice robot-এর মতো শোনাচ্ছে:** Strength slider কমিয়ে ৬০–৭৫% করে দাও।
 - **Bluetooth mic quality খারাপ:** Hands-Free mode-এ quality এমনিতেই কম।
   Noise কমবে, কিন্তু voice studio-quality হবে না।
 - **নিজের clean voice শুনতে চাও:** **Advanced / Bistarito**-তে Output হিসেবে headphone select করে
@@ -207,13 +207,19 @@ a driver.
 
 ## How it works
 
-Mic audio (any sample rate) is resampled to 48 kHz, processed in
-480-sample (10 ms) frames by RNNoise, mixed with the dry signal
-according to the strength slider, resampled to the output rate and
-sent to VB-CABLE Input (both stereo channels) through a ~150ms
-jitter buffer that absorbs Bluetooth burst delivery and clock drift.
-Quiet mics are auto-boosted (AGC) and 10% dry voice is always kept
-at full strength so speech can never be gated to silence.
+Mic audio (any sample rate) is resampled to 48 kHz with a
+band-limited (windowed-sinc) resampler, processed in 480-sample
+(10 ms) frames by RNNoise, and mixed with the dry signal according
+to the strength slider (75% default). The dry signal is delayed by
+RNNoise's exact two-frame latency before mixing — without that,
+wet+dry comb-filter into a robotic voice. The result is resampled
+to the output rate and sent to VB-CABLE Input (both stereo
+channels) through a ~150ms jitter buffer that absorbs Bluetooth
+burst delivery and clock drift (pitch-preserving stretch, never a
+pitch drop). Quiet mics are auto-boosted by a slow, VAD-gated AGC
+that never pumps room noise up in pauses, a knee limiter only
+touches true peaks, and 10% aligned dry voice is always kept at
+full strength so speech can never be gated to silence.
 A watchdog reopens the streams automatically if the mic disconnects.
 
 ## Project files

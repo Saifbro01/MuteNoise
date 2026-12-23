@@ -47,7 +47,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.7.0"
+    APP_VERSION = "1.8.0"
     check_update_status = download_update = launch_installer = None
 
 try:
@@ -86,7 +86,7 @@ STRINGS = {
         "mic_on_demand": "মাইক শুধু দরকার হলেই চালু হবে (কল অ্যাপ ব্যবহার করলে)",
         "auto_fail": "অটো চালু হলো না। মাইক কানেক্ট করে আবার বেছে নাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
-        "strength_hint": "ভয়েস রোবটের মতো শোনালে ৭০-৮০% করে দাও।",
+        "strength_hint": "৭৫% স্বাভাবিক ভয়েসের জন্য। শব্দ বেশি হলে বাড়াও, রোবটের মতো শোনালে কমাও।",
         "advanced": "বিস্তারিত",
         "mic_label": "মাইক্রোফোন বেছে নাও:",
         "virtual_mic": "ডিফল্ট মাইক হবে: Mute Noise Microphone (CABLE Output)",
@@ -148,7 +148,7 @@ STRINGS = {
         "mic_on_demand": "Mic only on when needed (when a call app uses it)",
         "auto_fail": "Auto-start failed. Connect your mic and select it again.",
         "strength": "Noise suppression strength:",
-        "strength_hint": "If your voice sounds robotic, lower it to 70-80%.",
+        "strength_hint": "75% keeps your voice natural. Raise it for more noise removal, lower it if you sound robotic.",
         "advanced": "Advanced",
         "mic_label": "Select microphone:",
         "virtual_mic": "Becomes default mic: Mute Noise Microphone (CABLE Output)",

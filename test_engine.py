@@ -48,19 +48,21 @@ def test_frame_processor_buffers_partial_chunks():
     assert len(p.process(np.ones(100, dtype=np.float32))) == 0
     out = p.process(np.ones(FRAME, dtype=np.float32))
     assert len(out) == FRAME
-    # fake denoiser halved it, 10% dry floor, soft limiter; voice
-    # gain starts turning this very loud (RMS 1.0) signal down.
-    assert 0.35 < float(np.mean(out)) < float(np.tanh(0.55))
+    # Fake denoiser halved it; dry floor is the previous frame
+    # (zeros here, aligned with RNNoise's one-frame delay), and
+    # the limiter is identity at this level. Voice gain starts
+    # turning this very loud (RMS 1.0) signal down.
+    assert 0.35 < float(np.mean(out)) < 0.55
     assert p.vad == 0.9
 
 
 def test_bypass_and_zero_strength():
     x = np.ones(FRAME * 2, dtype=np.float32) * 0.25
     assert np.allclose(FrameProcessor(FakeDenoiser(), bypass=True).process(x), x)
-    # Strength 0 = original voice, never silence (voice gain +
-    # soft limiter only; RMS 0.25 is loud, so gain eases down).
+    # Strength 0 = original voice, never silence (voice gain only;
+    # limiter must not distort normal levels).
     out0 = FrameProcessor(FakeDenoiser(), strength=0).process(x)
-    assert float(np.max(out0)) <= float(np.tanh(0.25)) + 1e-6
+    assert float(np.max(out0)) <= 0.25 + 1e-6
     assert np.max(np.abs(out0)) > 0.2
 
 
@@ -299,8 +301,9 @@ def test_agc_boosts_quiet_mic_and_dry_floor_saves_voice():
     quiet = (np.sin(2 * np.pi * 220 * np.arange(48000) / 48000)
              * 0.02).astype(np.float32)
     out = FrameProcessor(FakeDenoiser(), strength=1.0).process(quiet)
-    assert np.sqrt(np.mean(out[-12000:] ** 2)) > 0.03  # AGC boosted
-    # Even if RNNoise gated everything, 10% dry voice still passes.
+    # AGC boosted well past the fake denoiser's halving.
+    assert np.sqrt(np.mean(out[-12000:] ** 2)) > 0.02
+    # Even if RNNoise gated everything, aligned dry voice passes.
     out2 = FrameProcessor(ZeroDenoiser(), strength=1.0).process(
         np.ones(4800, dtype=np.float32) * 0.5)
     assert np.max(np.abs(out2)) > 0.04
@@ -308,10 +311,16 @@ def test_agc_boosts_quiet_mic_and_dry_floor_saves_voice():
 
 def test_settings_strength_zero_migration():
     from engine import _clean_settings
-    assert _clean_settings({"strength": 0})["strength"] == 100
+    assert _clean_settings({"strength": 0})["strength"] == 75
     assert _clean_settings(
-        {"strength": 0, "settings_version": 2})["strength"] == 0
-    assert _clean_settings({})["strength"] == 100
+        {"strength": 0, "settings_version": 3})["strength"] == 0
+    # Old robotic 100 default migrates once to natural 75...
+    assert _clean_settings(
+        {"strength": 100, "settings_version": 2})["strength"] == 75
+    # ...but deliberately choosing 100 on the current version sticks.
+    assert _clean_settings(
+        {"strength": 100, "settings_version": 3})["strength"] == 100
+    assert _clean_settings({})["strength"] == 75
     assert _clean_settings({})["theme"] == "light"
     assert _clean_settings({"theme": "dark"})["theme"] == "dark"
     assert _clean_settings({"theme": "purple"})["theme"] == "light"
@@ -450,3 +459,141 @@ def test_process_recording_before_after_same_length():
     # quiet voice normalized up in the cleaned version
     assert float(np.sqrt(np.mean(after[-24000:] ** 2))) > \
         float(np.sqrt(np.mean(before[-24000:] ** 2)))
+
+
+# ------------------------------------------- robotic-voice regression
+def _speech_like(sr=48000, dur=4.0, f0=120.0):
+    """Harmonic voice-like signal: formant-weighted harmonics,
+    syllable envelope with pauses. Deterministic."""
+    t = np.arange(int(sr * dur)) / sr
+    env = np.clip(np.sin(2 * np.pi * 2 * t), 0, 1) ** 1.5
+    env[:sr // 2] = 0
+    # Gliding pitch (like real speech) so delay/distortion
+    # measurements are not fooled by a fixed period.
+    f0_t = f0 + 35 * np.sin(2 * np.pi * 0.9 * t) \
+        + 15 * np.sin(2 * np.pi * 2.7 * t)
+    phase = np.cumsum(f0_t) / sr
+    x = np.zeros_like(t)
+    for h in range(1, 40):
+        f = f0 * h
+        if f > sr / 2 - 200:
+            break
+        formant = (np.exp(-((f - 500) / 300) ** 2)
+                   + 0.7 * np.exp(-((f - 1500) / 500) ** 2)
+                   + 0.4 * np.exp(-((f - 2500) / 700) ** 2))
+        x += formant / h * np.sin(2 * np.pi * h * phase)
+    return (x / np.max(np.abs(x)) * 0.25 * env).astype(np.float32)
+
+
+def _distortion_db(clean, out, delay=2 * FRAME):
+    """Error vs clean after best-fit gain, accounting for the
+    pipeline's two-frame RNNoise delay. Higher = cleaner."""
+    c = clean[:-delay].astype(np.float64)
+    o = out[delay:delay + len(c)].astype(np.float64)
+    scale = np.dot(c, o) / max(np.dot(c, c), 1e-12)
+    err = o - scale * c
+    return 10 * np.log10(np.dot(scale * c, scale * c)
+                          / max(np.dot(err, err), 1e-12))
+
+
+def test_dry_mix_is_delay_aligned_no_comb_filter():
+    """Wet delayed one frame + dry undelayed = comb filter (the
+    robotic bug). With a denoiser that only delays (like RNNoise),
+    the mix must reconstruct the voice almost perfectly."""
+    class DelayDenoiser:
+        strength = 1.0
+        last_vad = 1.0
+        def __init__(self):
+            self._prev = np.zeros(2 * FRAME, dtype=np.float32)
+        def process(self, x):
+            out = np.concatenate([self._prev, x])[:len(x)]
+            self._prev = np.concatenate([self._prev, x])[-2 * FRAME:]
+            return out.astype(np.float32)
+    clean = _speech_like()
+    # Freeze gain at 1 so only the mix is measured.
+    proc = FrameProcessor(DelayDenoiser(), strength=0.75)
+    proc.voice_gain.process_frame = lambda f, vad=None: f
+    out = np.concatenate([proc.process(clean[i:i + 960])
+                          for i in range(0, len(clean), 960)])
+    assert _distortion_db(clean, out) > 35
+
+
+def test_limiter_does_not_distort_normal_voice():
+    from engine import soft_limit
+    x = _speech_like() * 2.0  # peaks 0.5, normal loud voice
+    assert np.array_equal(soft_limit(x), x)  # identity below knee
+    loud = soft_limit(x * 4.0)  # peaks 2.0
+    assert np.max(np.abs(loud)) <= 1.0
+
+
+def test_resampler_suppresses_upsampling_images():
+    """16kHz Bluetooth mic -> 48kHz: linear interpolation left a
+    loud image tone (metallic edge); windowed sinc must not."""
+    sr_in, f = 16000, 6000
+    x = (np.sin(2 * np.pi * f * np.arange(sr_in * 2) / sr_in)
+         * 0.5).astype(np.float32)
+    r = Resampler(sr_in, 48000)
+    out = np.concatenate([r.process(x[i:i + 320])
+                          for i in range(0, len(x), 320)])
+    spec = np.abs(np.fft.rfft(out[48000:] * np.hanning(len(out) - 48000)))
+    freqs = np.fft.rfftfreq(len(out) - 48000, 1 / 48000)
+    def level(freq):
+        return spec[np.argmin(np.abs(freqs - freq))]
+    # Image of 6kHz around 16kHz sampling sits at 10kHz.
+    assert 20 * np.log10(level(6000) / max(level(10000), 1e-9)) > 30
+
+
+def test_jitter_stretch_preserves_pitch():
+    jb = JitterBuffer(48000, target_ms=150)
+    t = np.arange(7200) / 48000
+    jb.write((np.sin(2 * np.pi * 220 * t) * 0.5).astype(np.float32))
+    jb.read(960)
+    jb.ring.drop(jb.size - 600)  # force a stretch read
+    out = jb.read(960)
+    assert jb.stretches == 1
+    crossings = int(np.sum(np.diff(np.signbit(out))))
+    # 220Hz for 20ms = ~8.8 crossings; pitch-dropping resample
+    # to 960 from 600 would give ~5.5.
+    assert crossings >= 7, crossings
+    assert float(np.sqrt(np.mean(out ** 2))) > 0.15
+
+
+def test_voice_gain_does_not_pump_syllable_to_syllable():
+    from engine import VoiceGain
+    vg = VoiceGain()
+    clean = _speech_like(dur=6.0)
+    gains = []
+    for i in range(0, len(clean), FRAME):
+        vg.process_frame(clean[i:i + FRAME])
+        gains.append(vg.gain)
+    gains = np.array(gains[100:])  # after settling
+    # Settled gain must be nearly steady across syllables/pauses.
+    assert gains.max() / max(gains.min(), 1e-6) < 1.35, (
+        gains.min(), gains.max())
+
+
+def test_real_rnnoise_speech_distortion_at_default_strength():
+    """End-to-end with the real RNNoise: speech + room noise at the
+    new default 75 must keep the voice recognisably intact and
+    still cut noise in the pauses."""
+    try:
+        from rnnoise import RNNoise
+        den = RNNoise(strength=1.0)
+    except Exception:
+        return
+    clean = _speech_like()
+    rng = np.random.default_rng(7)
+    noisy = (clean + rng.standard_normal(len(clean)).astype(np.float32)
+             * 0.02).astype(np.float32)
+    proc = FrameProcessor(den, strength=0.75)
+    out = np.concatenate([proc.process(noisy[i:i + 960])
+                          for i in range(0, len(noisy), 960)])
+    den.close()
+    # Voice preserved far better than the old comb-filtered mix.
+    assert _distortion_db(clean, out) > 3
+    # Pause between syllables (0.8-0.95s, gain settled): room
+    # noise is clearly quieter despite the natural dry mix.
+    a, b = int(0.8 * SR), int(0.95 * SR)
+    pause_in = float(np.sqrt(np.mean(noisy[a:b] ** 2)))
+    pause_out = float(np.sqrt(np.mean(out[a + 2 * FRAME:b] ** 2)))
+    assert pause_out < pause_in * 0.65, (pause_in, pause_out)

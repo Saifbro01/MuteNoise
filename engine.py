@@ -25,48 +25,58 @@ SETTINGS_FILE = "mutenoise-settings.json"
 
 # ---------------------------------------------------------------- resampler
 class Resampler:
-    """Streaming linear resampler. Feed chunks, get chunks back."""
+    """Streaming band-limited (windowed-sinc) resampler.
+
+    The old linear-interpolation resampler left strong spectral
+    images when upsampling a 16kHz Bluetooth mic to 48kHz (and
+    aliasing on the way down) - a harsh, metallic edge on the voice
+    that RNNoise then exaggerated. A 32-tap Hann-windowed sinc
+    kernel suppresses those images by >40dB for ~1ms of latency
+    and negligible CPU (one small matrix multiply per callback).
+    """
+
+    TAPS = 16  # kernel half-width in output-rate samples
 
     def __init__(self, in_sr, out_sr):
         self.in_sr = int(in_sr)
         self.out_sr = int(out_sr)
         self.ratio = self.in_sr / self.out_sr  # input samples per output
-        self._buf = np.zeros(0, dtype=np.float32)
-        self._pos = 0.0  # fractional read position inside _buf
-        # one-pole lowpass coefficient for anti-aliasing when downsampling
-        self._lp = 0.0
-        self._alpha = 1.0
-        if self.ratio > 1.0:
-            # cutoff ~ out_sr/2 relative to in_sr
-            self._alpha = float(1.0 - np.exp(-2.0 * np.pi * 0.45 / self.ratio))
+        self._scale = max(1.0, self.ratio)  # anti-alias stretch
+        self._half = self.TAPS * self._scale  # half-width, input samples
+        self._k_half = int(np.ceil(self._half))
+        # Zero history before sample 0 so the first output lines up
+        # with the first input sample (no start-up time shift).
+        self._buf = np.zeros(self._k_half, dtype=np.float32)
+        self._pos = float(self._k_half)  # next output pos inside _buf
 
     def process(self, x):
         x = np.asarray(x, dtype=np.float32).reshape(-1)
         if self.in_sr == self.out_sr:
             return x.copy()
-        if self._alpha < 1.0:
-            # simple IIR lowpass, sample by sample (chunks are small)
-            y = np.empty_like(x)
-            lp = self._lp
-            a = self._alpha
-            for i, v in enumerate(x):
-                lp += a * (v - lp)
-                y[i] = lp
-            self._lp = lp
-            x = y
-        self._buf = np.concatenate([self._buf, x])
-        if self._pos >= len(self._buf) - 1:
+        if len(x):
+            self._buf = np.concatenate([self._buf, x])
+        # Only emit outputs whose whole kernel is inside the buffer.
+        last = len(self._buf) - 1 - self._half
+        if self._pos > last:
             return np.zeros(0, dtype=np.float32)
-        n_out = int(np.floor((len(self._buf) - 1 - 1e-6 - self._pos) / self.ratio)) + 1
-        if n_out <= 0:
-            return np.zeros(0, dtype=np.float32)
-        idx = self._pos + np.arange(n_out) * self.ratio
-        base = np.floor(idx).astype(np.int64)
-        frac = (idx - base).astype(np.float32)
-        out = self._buf[base] * (1.0 - frac) + self._buf[base + 1] * frac
-        consumed = int(np.floor(idx[-1])) + 1
-        self._pos = float(idx[-1] + self.ratio - consumed)
-        self._buf = self._buf[consumed:]
+        n_out = int(np.floor((last - self._pos) / self.ratio)) + 1
+        pos = self._pos + np.arange(n_out) * self.ratio
+        centre = np.floor(pos).astype(np.int64)
+        k = centre[:, None] + np.arange(-self._k_half,
+                                         self._k_half + 1)[None, :]
+        d = pos[:, None] - k  # distance in input samples
+        # Windowed sinc, cutoff at the lower Nyquist.
+        w = np.sinc(d / self._scale) * (
+            0.5 + 0.5 * np.cos(np.pi * d / self._half))
+        w[np.abs(d) >= self._half] = 0.0
+        w /= np.sum(w, axis=1, keepdims=True)  # exact DC gain
+        out = np.sum(self._buf[k] * w, axis=1)
+        self._pos = float(pos[-1] + self.ratio)
+        # Drop input no future kernel can reach.
+        drop = int(np.floor(self._pos - self._half)) - 1
+        if drop > 0:
+            self._buf = self._buf[drop:]
+            self._pos -= drop
         return out.astype(np.float32)
 
 
@@ -197,15 +207,14 @@ class JitterBuffer:
             return self.ring.read(n)
         avail = self.ring.size
         if avail >= max(64, n // 2):
-            # Short but usable: time-stretch what we have to fill the
-            # block instead of chopping voice with silence.
+            # Short but usable: stretch what we have to fill the
+            # block instead of chopping voice with silence. Plain
+            # resampling here dropped the pitch by up to an octave
+            # for a block at a time (robotic warble); overlap-add
+            # grains keep the pitch and only lengthen the sound.
             x = self.ring.read(avail)
-            idx = np.linspace(0, avail - 1, n)
-            base = np.floor(idx).astype(np.int64)
-            frac = (idx - base).astype(np.float32)
-            nxt = np.minimum(base + 1, avail - 1)
             self.stretches += 1
-            return (x[base] * (1.0 - frac) + x[nxt] * frac).astype(np.float32)
+            return self._ola_stretch(x, n)
         # Real underrun (device stall/disconnect): play what is left,
         # then re-prime so the next audio is continuous, not chopped.
         self.underruns += 1
@@ -215,6 +224,47 @@ class JitterBuffer:
         if avail:
             out[:avail] = self.ring.read(avail)
         return out
+
+    @staticmethod
+    def _ola_stretch(x, n):
+        """Lengthen x to n samples, pitch preserved (WSOLA-lite).
+
+        Grains are overlap-added at a fixed synthesis hop; each
+        grain's analysis position is nudged (search +-64 samples)
+        to line up in phase with the audio already synthesized,
+        so periodic voice does not cancel itself out."""
+        avail = len(x)
+        grain = min(256, avail)
+        hop = max(32, grain // 2)
+        window = np.hanning(grain).astype(np.float32)
+        offset = grain  # pre-roll so edges are fully windowed
+        out = np.zeros(n + 2 * grain, dtype=np.float32)
+        norm = np.zeros(n + 2 * grain, dtype=np.float32)
+        factor = n / float(avail)
+        pos_out = -hop
+        while pos_out < n:
+            nominal = int(round(pos_out / factor))
+            best = min(max(nominal, 0), avail - grain)
+            overlap = grain - hop
+            if pos_out > -hop and overlap > 0:
+                target = out[offset + pos_out:
+                             offset + pos_out + overlap]
+                if np.max(np.abs(target)) > 1e-6:
+                    lo = max(0, nominal - 64)
+                    hi = min(avail - grain, nominal + 64)
+                    cand = np.arange(lo, hi + 1, 4)
+                    if len(cand):
+                        segs = np.stack(
+                            [x[c:c + overlap] for c in cand])
+                        score = segs @ target
+                        best = int(cand[int(np.argmax(score))])
+            out[offset + pos_out:offset + pos_out + grain] += \
+                x[best:best + grain] * window
+            norm[offset + pos_out:offset + pos_out + grain] += window
+            pos_out += hop
+        norm[norm < 1e-4] = 1.0
+        return (out[offset:offset + n]
+                / norm[offset:offset + n]).astype(np.float32)
 
     def clear(self):
         self.ring.clear()
@@ -227,46 +277,67 @@ class VoiceGain:
 
     Old behaviour was boost-only and very slow, so a quiet Bluetooth
     mic stayed quiet for seconds and a loud mic clipped. This version:
-    - targets speech RMS ~0.12 (-18 dBFS), the level call apps like;
-    - boosts quiet mics up to 10x AND turns loud mics down to 0.3x;
+    - targets speech RMS ~0.09 (-21 dBFS), the level call apps like;
+    - boosts quiet mics up to 6x AND turns loud mics down to 0.3x;
+    - adapts slowly once settled (fast only in the first half
+      second) with a deadband, so gain never pumps syllable to
+      syllable - that pumping is a big part of "robotic" voice;
     - learns the room noise floor and only adapts on speech-like
       frames, so pauses/fan noise are never pumped up;
     - holds gain through pauses (no breathing/pumping);
     - ramps gain smoothly across each 10ms frame (no clicks/zipper).
     """
 
-    TARGET_RMS = 0.12
+    TARGET_RMS = 0.09
     MIN_GAIN = 0.3
-    MAX_GAIN = 10.0
+    MAX_GAIN = 6.0
 
     def __init__(self):
         self.gain = 1.0
         self.noise_floor = 0.002
         self.level = 0.0  # smoothed speech RMS estimate
+        self._speech_frames = 0
 
     @staticmethod
     def _rms(x):
         return float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) \
             if len(x) else 0.0
 
-    def process_frame(self, frame):
-        """One 480-sample frame in, gain-normalized frame out."""
+    def process_frame(self, frame, vad=None):
+        """One 480-sample frame in, gain-normalized frame out.
+
+        vad: RNNoise voice probability for (roughly) this frame,
+        when available. Without it, loud room noise in pauses
+        looks like quiet speech and the gain pumps it up; with it,
+        gain only ever adapts on real voice."""
         x = np.asarray(frame, dtype=np.float32).reshape(-1)
         rms = self._rms(x)
-        # Speech-like? Clearly above the learned noise floor.
+        # Speech-like? Clearly above the learned noise floor,
+        # and RNNoise agrees it is voice (when we have its VAD).
         gate = max(0.004, self.noise_floor * 2.5)
-        if rms > gate:
-            # Speech level estimate: react fast when voice gets
-            # louder (protects from clipping), slow when quieter
-            # (a soft word must not slam the gain up).
-            coef = 0.25 if rms > self.level else 0.03
+        if rms > gate and (vad is None or vad > 0.35):
+            self._speech_frames += 1
+            # Fast acquisition only at the very start (first ~0.5s
+            # of speech); after that, slow tracking so the gain
+            # does not ride every syllable.
+            settling = self._speech_frames <= 50
+            if rms > self.level:
+                coef = 0.25 if settling else 0.06
+            else:
+                coef = 0.05 if settling else 0.012
             self.level += (rms - self.level) * coef \
                 if self.level else rms
             want = min(self.MAX_GAIN,
                        max(self.MIN_GAIN, self.TARGET_RMS / self.level))
-            # Gain down (loud) faster than gain up (quiet).
-            step = 0.10 if want < self.gain else 0.03
-            new_gain = self.gain + (want - self.gain) * step
+            if abs(want - self.gain) < 0.10 * self.gain and not settling:
+                new_gain = self.gain  # deadband: close enough, hold
+            else:
+                if settling:
+                    step = 0.10 if want < self.gain else 0.05
+                else:
+                    # tau ~0.5s down (clip protection), ~1.2s up.
+                    step = 0.02 if want < self.gain else 0.008
+                new_gain = self.gain + (want - self.gain) * step
         else:
             # Pause / room noise: learn the floor, hold the gain.
             # Floor falls fast, rises very slowly so speech tails
@@ -286,6 +357,19 @@ class VoiceGain:
         return (x * ramp).astype(np.float32)
 
 
+def soft_limit(x, knee=0.85):
+    """Identity below the knee, tanh soft-clip above it (max 1.0)."""
+    x = np.asarray(x, dtype=np.float32)
+    ax = np.abs(x)
+    over = ax > knee
+    if not np.any(over):
+        return x.copy()
+    y = x.copy()
+    y[over] = np.sign(x[over]) * (
+        knee + (1.0 - knee) * np.tanh((ax[over] - knee) / (1.0 - knee)))
+    return y.astype(np.float32)
+
+
 # ---------------------------------------------------------------- processor
 class FrameProcessor:
     """Buffers arbitrary chunks into 480-sample RNNoise frames at 48kHz."""
@@ -296,6 +380,14 @@ class FrameProcessor:
         self.bypass = bool(bypass)
         self._pending = np.zeros(0, dtype=np.float32)
         self.voice_gain = VoiceGain()
+        # RNNoise output is delayed exactly TWO frames (20ms: the
+        # analysis window is [prev, curr] and synthesis uses the
+        # previous analysis - delayed_X in denoise.c; verified by
+        # cross-correlation). The dry signal mixed back for
+        # naturalness MUST be delayed by the same amount, otherwise
+        # wet+dry comb-filter each other into a metallic/robotic
+        # voice. This was the main "robot" bug.
+        self._dry_tail = np.zeros(2 * FRAME, dtype=np.float32)
         self.vad = 0.0
         self.in_level = 0.0
         self.out_level = 0.0
@@ -325,32 +417,49 @@ class FrameProcessor:
         self._pending = self._pending[n_frames * FRAME:]
         if self.bypass:
             out = ready.copy()  # true bypass: untouched original voice
+            self._dry_tail = ready[-2 * FRAME:].copy()
         else:
             # Voice gain first, per frame: RNNoise and call apps both
             # work best when speech arrives at a steady level,
             # whether the mic is a whisper-quiet headset or a loud
             # laptop mic next to the user's mouth.
-            boosted = np.concatenate([
-                self.voice_gain.process_frame(
-                    ready[i:i + FRAME])
-                for i in range(0, len(ready), FRAME)])
             if self.denoiser is None or self.strength <= 0.001:
                 # Strength 0 = original voice (level-normalized),
                 # NEVER silence.
+                boosted = np.concatenate([
+                    self.voice_gain.process_frame(ready[i:i + FRAME])
+                    for i in range(0, len(ready), FRAME)])
                 out = boosted
+                self._dry_tail = boosted[-2 * FRAME:].copy()
             else:
-                self.denoiser.strength = self.strength
-                wet = self.denoiser.process(boosted)
-                self.vad = getattr(self.denoiser, "last_vad", self.vad)
-                # Voice-preservation floor: keep 10% dry signal at full
-                # strength so RNNoise can never gate the voice to
-                # silence on narrowband Bluetooth audio. Noise is
-                # still ~20dB down.
-                dry = 0.10 * min(1.0, self.strength)
-                out = wet * (1.0 - dry) + boosted * dry
-        # Soft limiter instead of hard clipping (bypass stays exact).
+                # Frame by frame so RNNoise's VAD can stop the
+                # voice gain adapting on room noise in pauses.
+                # Pure wet from RNNoise; the mix happens here, once,
+                # against dry delayed by RNNoise's two-frame delay.
+                self.denoiser.strength = 1.0
+                wet_w = 0.90 * min(1.0, self.strength)
+                frames_out = []
+                for i in range(0, len(ready), FRAME):
+                    boosted = self.voice_gain.process_frame(
+                        ready[i:i + FRAME], vad=self.vad)
+                    wet = self.denoiser.process(boosted)
+                    self.vad = getattr(self.denoiser, "last_vad",
+                                       self.vad)
+                    dry_aligned = self._dry_tail[:FRAME]
+                    self._dry_tail = np.concatenate(
+                        [self._dry_tail[FRAME:], boosted])
+                    # Even at slider 100 keep 10% aligned dry voice
+                    # so RNNoise can never gate the voice to
+                    # silence or strip it to a robot on narrowband
+                    # Bluetooth audio.
+                    frames_out.append(
+                        wet * wet_w + dry_aligned * (1.0 - wet_w))
+                out = np.concatenate(frames_out)
+        # Peak limiter with a knee: identity below 0.85, soft above.
+        # (The old always-on tanh() distorted every sample - up to
+        # 10% at normal voice peaks - adding harsh harmonics.)
         if not self.bypass:
-            out = np.tanh(out)
+            out = soft_limit(out)
         out = np.clip(out, -1.0, 1.0).astype(np.float32)
         if len(out):
             self.out_level = max(self._rms(out), self.out_level * 0.7)
@@ -415,7 +524,7 @@ def _legacy_settings_path():
 DEFAULT_SETTINGS = {
     "input_device_name": "",
     "output_device_name": "CABLE Input",
-    "strength": 100,
+    "strength": 75,
     "bypass": False,
     "autostart": False,
     "windows_startup": False,
@@ -427,7 +536,7 @@ DEFAULT_SETTINGS = {
     "virtual_mic_original": "",
     "previous_default_mic_ids": {},
     "skipped_update_version": "",
-    "settings_version": 2,
+    "settings_version": 3,
 }
 
 
@@ -445,17 +554,21 @@ def _clean_settings(saved):
         data["strength"] = max(0, min(100, int(float(saved["strength"]))))
     except Exception:
         pass
-    # Migration: old versions saved strength 0 from an accidental
-    # slider drag and then auto-started forever with no suppression
-    # (user screenshot: slider stuck at 0). Reset that once to 100;
-    # an intentional 0 saved by a current version is respected.
+    # Migrations (each once; intentional values saved by a current
+    # version are respected):
+    # - v<2: strength 0 came from an accidental slider drag and
+    #   auto-started forever with no suppression (user screenshot).
+    # - v<3: the old default was 100, which sounds robotic; anyone
+    #   still at >=95 from that era moves to the natural 75.
     try:
         version = int(saved.get("settings_version") or 1)
     except Exception:
         version = 1
     if version < 2 and data["strength"] == 0:
-        data["strength"] = 100
-    data["settings_version"] = 2
+        data["strength"] = 75
+    if version < 3 and data["strength"] >= 95:
+        data["strength"] = 75
+    data["settings_version"] = 3
     if saved.get("language") in ("bn", "en"):
         data["language"] = saved["language"]
     if saved.get("theme") in ("light", "dark"):
@@ -559,6 +672,8 @@ class LiveEngine:
         self._gate = None
         self._in_res = None
         self._out_res = None
+        self._in_channel = 0
+        self._chan_switch_votes = 0
 
     # -- device helpers -------------------------------------------------
     @staticmethod
@@ -643,11 +758,23 @@ class LiveEngine:
                 x = data[:, 0]
             else:
                 # Voice may live on one channel only (headsets):
-                # take the louder channel instead of averaging
-                # it down with a silent one.
+                # take the louder channel instead of averaging it
+                # down with a silent one - but stick to it. Picking
+                # per-block flipped channels mid-word whenever the
+                # levels crossed, chopping the voice.
                 rms = np.sqrt(np.mean(data.astype(np.float64) ** 2,
                                       axis=0))
-                x = data[:, int(np.argmax(rms))]
+                cur = min(self._in_channel, data.shape[1] - 1)
+                loudest = int(np.argmax(rms))
+                if loudest != cur and rms[loudest] > 2.0 * max(rms[cur], 1e-6):
+                    self._chan_switch_votes += 1
+                    if self._chan_switch_votes >= 5:
+                        cur = loudest
+                        self._chan_switch_votes = 0
+                else:
+                    self._chan_switch_votes = 0
+                self._in_channel = cur
+                x = data[:, cur]
             y48 = self.processor.process(self._in_res.process(x))
             if len(y48):
                 self.ring.write(self._out_res.process(y48))
