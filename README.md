@@ -51,7 +51,18 @@ python demo_offline.py your-recording.mp3
   remembered; Bangla by default)
 - ❤️ Donate button: Bangladesh via Bangla QR (bKash/Nagad/MFS),
   worldwide via Binance crypto QR — manual verification only
-- 🔒 Fully offline — your voice never leaves your PC
+- 🔒 Your voice never leaves your PC (only an update check touches the internet)
+- ⬆️ Auto update check via GitHub Releases
+
+## Updates / আপডেট
+
+MuteNoise checks GitHub Releases on startup. When a newer version is
+published, a blue **Update available — Download** button appears in the
+app (or press **Check for updates**). Download the new
+`MuteNoise-Setup.exe` from
+[Releases](https://github.com/Saifbro01/MuteNoise/releases/latest) and
+install over the old version — your settings are kept.
+Maintainers: see [RELEASING.md](RELEASING.md).
 
 ## Install (Windows, step by step)
 

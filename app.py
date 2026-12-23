@@ -40,6 +40,12 @@ try:
 except Exception:  # old checkout without embedded assets: file fallback
     CRYPTO_QR_B64 = LOGO_PNG_B64 = MFS_QR_B64 = None
 
+try:
+    from updater import APP_VERSION, check_update_status
+except Exception:  # update check is optional, never block the app
+    APP_VERSION = "1.1.0"
+    check_update_status = None
+
 # ---------------------------------------------------------------- donate
 # Donation destination - edit here. Bangladesh: Bangla QR (bKash/Nagad/
 # Rocket/bank via MFS). World: Binance crypto QR. Manual verification
@@ -87,6 +93,10 @@ STRINGS = {
         "win_on": "উইন্ডোজ চালু হলে অটো খুলবে।",
         "win_off": "উইন্ডোজ অটো চালু বন্ধ।",
         "win_fail": "উইন্ডোজ অটো চালু সেট হলো না।",
+        "check_update": "আপডেট দেখো",
+        "update_available": "নতুন আপডেট v{v} — ডাউনলোড করো",
+        "up_to_date": "তুমি সর্বশেষ ভার্সনেই আছো (v{v})।",
+        "update_fail": "আপডেট দেখা গেল না। ইন্টারনেট চেক করে আবার চেষ্টা করো।",
     },
     "en": {
         "subtitle": "Remove mic noise, send clean voice",
@@ -121,6 +131,10 @@ STRINGS = {
         "win_on": "MuteNoise will open automatically at Windows startup.",
         "win_off": "Windows auto-start off.",
         "win_fail": "Could not set Windows startup (Windows only).",
+        "check_update": "Check for updates",
+        "update_available": "Update v{v} available — Download",
+        "up_to_date": "You are on the latest version (v{v}).",
+        "update_fail": "Could not check for updates. Check your internet and try again.",
     },
 }
 
@@ -291,6 +305,16 @@ class App(tk.Tk):
         tk.Label(self, text="MuteNoise", font=("Segoe UI", 20, "bold")).pack(pady=(14, 0))
         self.subtitle_label = tk.Label(self, text="")
         self.subtitle_label.pack()
+        self.version_label = tk.Label(
+            self, text=f"v{APP_VERSION}", fg="gray",
+            font=("Segoe UI", 8))
+        self.version_label.pack()
+        # Hidden until a newer GitHub Release is found.
+        self._update_info = None
+        self.update_btn = tk.Button(
+            self, text="", font=("Segoe UI", 10, "bold"),
+            bg="#1565c0", fg="white", activebackground="#0d47a1",
+            activeforeground="white", command=self._open_update)
 
         self.start_btn = tk.Button(
             self, text="Start", width=18, height=2,
@@ -333,6 +357,9 @@ class App(tk.Tk):
             bg="#e91e63", fg="white", activebackground="#c2185b",
             activeforeground="white", command=self._open_donate)
         self.donate_btn.pack(side="left", expand=True, fill="x", padx=(0, 6))
+        self.check_update_btn = tk.Button(
+            bottom, text="", command=lambda: self._check_update(manual=True))
+        self.check_update_btn.pack(side="left", padx=(0, 6))
         self.lang_btn = tk.Button(bottom, text="", width=10,
                                   command=self._toggle_language)
         self.lang_btn.pack(side="right")
@@ -404,6 +431,45 @@ class App(tk.Tk):
         if self._autostart and sd is not None:
             self.status.config(text=self.S("status_auto"), fg="gray")
             self.after(300, self._auto_start)
+        # Silent update check against GitHub Releases (background
+        # thread; offline failure shows nothing).
+        self.after(1500, lambda: self._check_update(manual=False))
+
+    # ------------------------------------------------------------ updates
+    def _check_update(self, manual=False):
+        if check_update_status is None:
+            if manual:
+                messagebox.showinfo(
+                    "MuteNoise", self.S("update_fail"))
+            return
+
+        def work():
+            info, ok = check_update_status()
+            try:
+                self.after(0, lambda: self._update_result(info, manual, ok))
+            except Exception:
+                pass
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_result(self, info, manual, ok=True):
+        if getattr(self, "_closed", False):
+            return
+        if info:
+            self._update_info = info
+            self.update_btn.config(
+                text=self.S("update_available").format(v=info["version"]))
+            self.update_btn.pack(pady=(6, 0), padx=14, fill="x",
+                                 after=self.version_label)
+        elif manual:
+            messagebox.showinfo(
+                "MuteNoise",
+                self.S("up_to_date").format(v=APP_VERSION) if ok
+                else self.S("update_fail"))
+
+    def _open_update(self):
+        if self._update_info:
+            webbrowser.open(self._update_info["download_url"])
 
 
     def _embedded_logo(self, size=None):
@@ -453,6 +519,10 @@ class App(tk.Tk):
         self.out_level_label.config(text=self.S("out_level"))
         self.vad_label.config(text=self.S("vad") + "-", fg="gray")
         self.donate_btn.config(text=self.S("donate"))
+        self.check_update_btn.config(text=self.S("check_update"))
+        if self._update_info:
+            self.update_btn.config(text=self.S("update_available").format(
+                v=self._update_info["version"]))
         self.lang_btn.config(text="English" if self.lang == "bn" else "বাংলা")
 
     def _toggle_language(self):
