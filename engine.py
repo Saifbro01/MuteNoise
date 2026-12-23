@@ -330,6 +330,7 @@ DEFAULT_SETTINGS = {
     "theme": "light",
     "virtual_mic_original": "",
     "previous_default_mic_ids": {},
+    "skipped_update_version": "",
     "settings_version": 2,
 }
 
@@ -341,7 +342,7 @@ def _clean_settings(saved):
     if not isinstance(saved, dict):
         return data
     for key in ("input_device_name", "output_device_name",
-                "virtual_mic_original"):
+                "virtual_mic_original", "skipped_update_version"):
         if isinstance(saved.get(key), str):
             data[key] = saved[key]
     try:

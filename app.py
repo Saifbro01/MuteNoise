@@ -42,10 +42,11 @@ except Exception:  # old checkout without embedded assets: file fallback
     CRYPTO_QR_B64 = LOGO_PNG_B64 = MFS_QR_B64 = None
 
 try:
-    from updater import APP_VERSION, check_update_status
+    from updater import (APP_VERSION, check_update_status,
+                         download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.4.0"
-    check_update_status = None
+    APP_VERSION = "1.5.0"
+    check_update_status = download_update = launch_installer = None
 
 try:
     from default_mic import activate_default_mic, restore_default_mic
@@ -104,9 +105,19 @@ STRINGS = {
         "win_fail": "উইন্ডোজ অটো চালু সেট হলো না।",
         "check_update": "আপডেট দেখো",
         "dark_mode": "🌙 ডার্ক", "light_mode": "☀ লাইট",
-        "update_available": "নতুন আপডেট v{v} — ডাউনলোড করো",
+        "update_available": "নতুন আপডেট v{v} — আপডেট করো",
         "up_to_date": "তুমি সর্বশেষ ভার্সনেই আছো (v{v})।",
         "update_fail": "আপডেট দেখা গেল না। ইন্টারনেট চেক করে আবার চেষ্টা করো।",
+        "update_title": "MuteNoise আপডেট",
+        "update_heading": "MuteNoise v{v} এসে গেছে!",
+        "update_current": "তুমি এখন v{v} ব্যবহার করছো।",
+        "whats_new": "আপডেটে যা আছে:",
+        "update_notes_fallback": "নতুন ভার্সনে উন্নতি আর বাগ ফিক্স আছে।",
+        "update_now": "এখনই আপডেট করো",
+        "skip_update": "বাদ দাও",
+        "update_downloading": "আপডেট ডাউনলোড হচ্ছে… {pct}%",
+        "update_installing": "ডাউনলোড শেষ! ইনস্টল হচ্ছে, অ্যাপ আবার খুলবে…",
+        "update_download_fail": "ডাউনলোড হলো না। ইন্টারনেট চেক করে আবার চেষ্টা করো।",
     },
     "en": {
         "subtitle": "Remove mic noise, send clean voice",
@@ -146,9 +157,19 @@ STRINGS = {
         "win_fail": "Could not set Windows startup (Windows only).",
         "check_update": "Check for updates",
         "dark_mode": "🌙 Dark", "light_mode": "☀ Light",
-        "update_available": "Update v{v} available — Download",
+        "update_available": "Update v{v} available — Update now",
         "up_to_date": "You are on the latest version (v{v}).",
         "update_fail": "Could not check for updates. Check your internet and try again.",
+        "update_title": "MuteNoise Update",
+        "update_heading": "MuteNoise v{v} is available!",
+        "update_current": "You are on v{v} now.",
+        "whats_new": "What's new:",
+        "update_notes_fallback": "Improvements and bug fixes in this version.",
+        "update_now": "Update now",
+        "skip_update": "Skip",
+        "update_downloading": "Downloading update… {pct}%",
+        "update_installing": "Downloaded! Installing — the app will reopen…",
+        "update_download_fail": "Download failed. Check your internet and try again.",
     },
 }
 
@@ -353,6 +374,10 @@ class App(tk.Tk):
         self.wave_canvas.pack(fill="x", padx=14, pady=(8, 2))
         # Hidden until a newer GitHub Release is found.
         self._update_info = None
+        self._update_q = queue.Queue()
+        self._update_dialog = None
+        self._update_downloading = False
+        self._pending_update_dialog = False
         self.update_btn = tk.Button(
             self, text="", font=("Segoe UI", 10, "bold"),
             bg="#1565c0", fg="white", activebackground="#0d47a1",
@@ -516,15 +541,230 @@ class App(tk.Tk):
                 text=self.S("update_available").format(v=info["version"]))
             self.update_btn.pack(pady=(6, 0), padx=14, fill="x",
                                  after=self.version_label)
+            skipped = str(self.settings.get(
+                "skipped_update_version") or "")
+            # Startup: pop the Skip/Update dialog unless this exact
+            # version was skipped before. Manual check always shows.
+            if manual or info["version"] != skipped:
+                if self._window_hidden():
+                    # Background/tray launch: show on next open.
+                    self._pending_update_dialog = True
+                else:
+                    self._show_update_dialog()
         elif manual:
             messagebox.showinfo(
                 "MuteNoise",
                 self.S("up_to_date").format(v=APP_VERSION) if ok
                 else self.S("update_fail"))
 
+    def _window_hidden(self):
+        try:
+            return not self.winfo_viewable()
+        except Exception:
+            return False
+
     def _open_update(self):
+        # Banner click: in-app dialog, never the GitHub website.
+        self._show_update_dialog()
+
+    def _show_update_dialog(self):
+        info = self._update_info
+        if not info or getattr(self, "_closed", False):
+            return
+        if self._update_dialog is not None:
+            try:
+                self._update_dialog.lift()
+                self._update_dialog.focus_force()
+                return
+            except Exception:
+                self._update_dialog = None
+        t = THEMES[self.theme]
+        win = tk.Toplevel(self)
+        self._update_dialog = win
+        win.title(self.S("update_title"))
+        win.geometry("400x430")
+        win.minsize(360, 380)
+        try:
+            win.transient(self)
+        except Exception:
+            pass
+        win.config(bg=t["bg"])
+        win.protocol("WM_DELETE_WINDOW", self._skip_update)
+        tk.Label(win, text="\u2b06 " + self.S("update_heading").format(
+            v=info["version"]), font=("Segoe UI", 15, "bold"),
+            bg=t["bg"], fg=t["fg"]).pack(pady=(16, 2), padx=16)
+        tk.Label(win, text=self.S("update_current").format(
+            v=APP_VERSION), bg=t["bg"], fg=t["muted"]).pack(padx=16)
+        tk.Label(win, text=self.S("whats_new"), font=(
+            "Segoe UI", 10, "bold"), bg=t["bg"], fg=t["fg"],
+            anchor="w").pack(fill="x", padx=16, pady=(14, 4))
+        notes_frame = tk.Frame(win, bg=t["bg"])
+        notes_frame.pack(fill="both", expand=True, padx=16)
+        notes = tk.Text(notes_frame, wrap="word", height=9,
+                        font=("Segoe UI", 10), bg=t["panel"],
+                        fg=t["fg"], relief="flat", padx=10, pady=8)
+        notes.pack(side="left", fill="both", expand=True)
+        try:
+            bar = tk.Scrollbar(notes_frame, command=notes.yview)
+            bar.pack(side="right", fill="y")
+            notes.config(yscrollcommand=bar.set)
+        except Exception:
+            pass
+        notes.insert("1.0", info.get("notes")
+                     or self.S("update_notes_fallback"))
+        notes.config(state="disabled")
+        self._update_notes = notes
+        self._update_progress = ttk.Progressbar(win, maximum=100)
+        self._update_status = tk.Label(
+            win, text="", bg=t["bg"], fg=t["muted"], wraplength=360,
+            justify="center")
+        self._update_status.pack(padx=16, pady=(8, 0))
+        btns = tk.Frame(win, bg=t["bg"])
+        btns.pack(fill="x", padx=16, pady=14)
+        self._skip_btn = tk.Button(
+            btns, text=self.S("skip_update"), width=12,
+            bg=t["button"], fg=t["fg"],
+            activebackground=t["button_active"],
+            activeforeground=t["fg"], command=self._skip_update)
+        self._skip_btn.pack(side="left")
+        self._update_now_btn = tk.Button(
+            btns, text=self.S("update_now"),
+            font=("Segoe UI", 11, "bold"), bg="#1565c0", fg="white",
+            activebackground="#0d47a1", activeforeground="white",
+            command=self._start_update_download)
+        self._update_now_btn.pack(side="right", expand=True,
+                                  fill="x", padx=(10, 0))
+        try:
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
+
+    def _close_update_dialog(self):
+        win, self._update_dialog = self._update_dialog, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+    def _skip_update(self):
+        if self._update_downloading:
+            return  # let the download finish; no half-state
         if self._update_info:
-            webbrowser.open(self._update_info["download_url"])
+            # Remember: never nag again for this version (a newer
+            # one will still pop up; manual check still shows it).
+            self.settings["skipped_update_version"] = \
+                self._update_info["version"]
+            self._save()
+            self.update_btn.pack_forget()
+        self._close_update_dialog()
+
+    def _start_update_download(self):
+        if self._update_downloading or not self._update_info:
+            return
+        if download_update is None or launch_installer is None:
+            self._update_status.config(
+                text=self.S("update_download_fail"), fg="red")
+            return
+        self._update_downloading = True
+        self._skip_btn.config(state="disabled")
+        self._update_now_btn.config(state="disabled")
+        self._update_progress.pack(fill="x", padx=16, pady=(10, 0),
+                                   before=self._update_status)
+        self._update_progress["value"] = 0
+        self._update_status.config(
+            text=self.S("update_downloading").format(pct=0))
+        info = dict(self._update_info)
+
+        def work():
+            try:
+                path = download_update(
+                    info,
+                    progress_cb=lambda d, tot: self._update_q.put(
+                        ("progress", d, tot)))
+                self._update_q.put(("done", path))
+            except Exception as exc:
+                self._update_q.put(("error", str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _handle_update_queue(self):
+        try:
+            while True:
+                item = self._update_q.get_nowait()
+                kind = item[0]
+                if kind == "progress" and self._update_dialog:
+                    _k, done, total = item
+                    pct = int(done * 100 / total) if total else 0
+                    self._update_progress["value"] = pct
+                    self._update_status.config(
+                        text=self.S("update_downloading").format(
+                            pct=pct))
+                elif kind == "done":
+                    self._update_downloaded(item[1])
+                elif kind == "error":
+                    self._update_downloading = False
+                    if self._update_dialog:
+                        self._update_status.config(
+                            text=self.S("update_download_fail"),
+                            fg="red")
+                        self._skip_btn.config(state="normal")
+                        self._update_now_btn.config(state="normal")
+        except queue.Empty:
+            pass
+
+    def _update_downloaded(self, path):
+        if self._update_dialog:
+            self._update_progress["value"] = 100
+            self._update_status.config(
+                text=self.S("update_installing"))
+        try:
+            launch_installer(path)
+        except Exception:
+            self._update_downloading = False
+            if self._update_dialog:
+                self._update_status.config(
+                    text=self.S("update_download_fail"), fg="red")
+                self._skip_btn.config(state="normal")
+                self._update_now_btn.config(state="normal")
+            return
+        # Installer runs silently and relaunches MuteNoise; exit now
+        # (keeping autostart settings) so it can replace the exe.
+        self.after(600, self._shutdown_for_update)
+
+    def _shutdown_for_update(self):
+        self._restore_default_mic()
+        self._closed = True
+        srv = getattr(self, "_instance_srv", None)
+        if srv is not None:
+            try:
+                srv.close()
+            except Exception:
+                pass
+        if self.tray_icon is not None:
+            try:
+                self.tray_icon.stop()
+            except Exception:
+                pass
+            self.tray_icon = None
+        for attr in ("_anim_id", "_tick_id"):
+            aid = getattr(self, attr, None)
+            if aid is not None:
+                try:
+                    self.after_cancel(aid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        try:
+            self._save()  # autostart/windows-startup kept as-is
+        except Exception:
+            pass
+        try:
+            self.engine.stop()
+        except Exception:
+            pass
+        self.destroy()
 
 
     def _embedded_logo(self, size=None):
@@ -612,7 +852,8 @@ class App(tk.Tk):
         (Start/Donate/Update) keep their colours in both themes."""
         t = THEMES[self.theme]
         keep = {id(getattr(self, name, None)) for name in
-                ("start_btn", "donate_btn", "update_btn")}
+                ("start_btn", "donate_btn", "update_btn",
+                 "_update_now_btn")}
         muted = {id(getattr(self, name, None)) for name in
                  ("subtitle_label", "version_label", "device_info",
                   "hint_label", "vad_label")}
@@ -620,6 +861,9 @@ class App(tk.Tk):
         donate = getattr(self, "donate_win", None)
         if donate is not None:
             roots.append(donate)
+        update_win = getattr(self, "_update_dialog", None)
+        if update_win is not None:
+            roots.append(update_win)
         for root in roots:
             try:
                 root.config(bg=t["bg"])
@@ -629,7 +873,9 @@ class App(tk.Tk):
                 if id(w) in keep or w is root:
                     continue
                 try:
-                    if isinstance(w, tk.Canvas):
+                    if isinstance(w, tk.Text):
+                        w.config(bg=t["panel"], fg=t["fg"])
+                    elif isinstance(w, tk.Canvas):
                         w.config(bg=t["canvas"])
                     elif isinstance(w, (tk.Frame, tk.Label, tk.Checkbutton)):
                         w.config(bg=t["bg"],
@@ -926,6 +1172,8 @@ class App(tk.Tk):
             "theme": self.theme,
             "previous_default_mic_ids": dict(
                 self.settings.get("previous_default_mic_ids") or {}),
+            "skipped_update_version": str(
+                self.settings.get("skipped_update_version") or ""),
         })
         save_settings(self.settings)
 
@@ -1143,6 +1391,9 @@ class App(tk.Tk):
             self.focus_force()
         except Exception:
             pass
+        if getattr(self, "_pending_update_dialog", False):
+            self._pending_update_dialog = False
+            self.after(400, self._show_update_dialog)
 
     def _handle_cmd(self, cmd):
         if cmd == "open":
@@ -1155,6 +1406,7 @@ class App(tk.Tk):
     def _tick(self):
         if self._closed:
             return
+        self._handle_update_queue()
         try:
             while True:
                 self._handle_cmd(self._cmd_q.get_nowait())

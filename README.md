@@ -62,7 +62,8 @@ python demo_offline.py your-recording.mp3
 - ❤️ Donate button: Bangladesh via Bangla QR (bKash/Nagad/MFS),
   worldwide via Binance crypto QR — manual verification only
 - 🔒 Your voice never leaves your PC (only an update check touches the internet)
-- ⬆️ Auto update check via GitHub Releases
+- ⬆️ In-app updates: Skip/Update dialog with release notes, downloads
+  and installs inside the app — no GitHub visit needed
 
 ## Dark mode & animation / ডার্ক মোড ও অ্যানিমেশন
 
@@ -72,13 +73,15 @@ clean voice while running.
 
 ## Updates / আপডেট
 
-MuteNoise checks GitHub Releases on startup. When a newer version is
-published, a blue **Update available — Download** button appears in the
-app (or press **Check for updates**). Download the new
-`MuteNoise-Setup.exe` from
-[Releases](https://github.com/Saifbro01/MuteNoise/releases/latest) and
-install over the old version — your settings are kept.
-Maintainers: see [RELEASING.md](RELEASING.md).
+MuteNoise checks for updates on startup. When a newer version is
+published, a dialog pops up in the app showing **what's new**, with
+**Skip** (never nagged again for that version) and **Update now**.
+Update downloads inside the app with a progress bar, installs
+silently and reopens MuteNoise — you never have to visit GitHub.
+Your settings are kept. You can also press **Check for updates**
+anytime. Maintainers: see [RELEASING.md](RELEASING.md); write the
+release notes in the GitHub Release body — that text is what users
+see in the dialog.
 
 ## Install (Windows, step by step)
 

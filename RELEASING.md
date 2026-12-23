@@ -1,9 +1,12 @@
 # Publishing a MuteNoise update
 
 GitHub is the update server — no extra server or cost. Installed apps
-check `github.com/Saifbro01/MuteNoise/releases/latest` on startup and
-show a blue **"Update vX available — Download"** button when a newer
-release exists. There is also a **Check for updates** button in the app.
+check for the latest release on startup and pop an in-app dialog with
+the release notes and **Skip / Update now** buttons. Update downloads
+`MuteNoise-Setup.exe` inside the app (progress bar), installs it
+silently (`/VERYSILENT`; installer relaunches MuteNoise) — users never
+visit GitHub. Skip is remembered per version; the **Check for
+updates** button always shows the dialog again.
 
 ## To release a new version
 
@@ -11,7 +14,7 @@ release exists. There is also a **Check for updates** button in the app.
    - `updater.py` → `APP_VERSION`
    - `installer.iss` → `MyAppVersion`
    - `version_info.txt` → file/prod version
-2. Run tests: `python test_updater.py && python test_default_mic.py && python test_app_gui.py && python test_engine.py`
+2. Run tests: `python test_updater.py && python test_default_mic.py && python test_demand.py && python test_app_gui.py && python test_engine.py`
 3. Push the code to `main`.
 4. Create a version tag and push it, e.g.:
    ```
@@ -22,15 +25,18 @@ release exists. There is also a **Check for updates** button in the app.
 5. The **Build MuteNoise** workflow builds `MuteNoise-Setup.exe` +
    portable `MuteNoise.exe` and attaches them to the GitHub Release
    automatically (tag builds only).
-6. Done — every installed MuteNoise will offer the update on next
-   launch. Users download the new Setup and install over the old one;
-   settings in `%APPDATA%\MuteNoise` are kept.
+6. Write release notes in the Release body — users see that text as
+   "What's new" in the update dialog (plain bullet list is best).
+7. Done — every installed MuteNoise pops the Skip/Update dialog on
+   next launch and updates in-app; settings in
+   `%APPDATA%\MuteNoise` are kept.
 
 ## Notes
 
 - Tag must match `APP_VERSION` (`v1.3.0` tag ⇔ `APP_VERSION = "1.2.0"`),
   otherwise apps will keep offering / never offer the update.
 - Pre-releases and drafts are ignored by the update check.
-- The app never auto-installs; the user clicks Download themselves.
+- The app never auto-installs without the user pressing **Update now**
+  in the dialog; download + silent install then happen in-app.
 - Offline users see nothing (silent check); the manual button reports
   a connection failure instead of claiming "up to date".

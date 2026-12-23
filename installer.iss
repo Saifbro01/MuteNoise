@@ -7,7 +7,7 @@
 ; code-signing certificate (future step). Users: More info > Run anyway.
 
 #define MyAppName "MuteNoise"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "Saifullah Al Saif"
 #define MyAppURL "https://github.com/Saifbro01/MuteNoise"
 #define MyAppExeName "MuteNoise.exe"
@@ -64,6 +64,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch MuteNoise now"; Flags: nowait postinstall skipifsilent
+; In-app update installs silently (/VERYSILENT): relaunch the new
+; version automatically so the user lands back in MuteNoise.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent
 
 [Code]
 procedure KillMuteNoise();
@@ -107,7 +110,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   ErrorCode: Integer;
 begin
-  if (CurStep = ssPostInstall) and (not VBCableInstalled()) then
+  if (CurStep = ssPostInstall) and (not WizardSilent()) and (not VBCableInstalled()) then
   begin
     if MsgBox('VB-CABLE is not installed yet.' + #13#10 + #13#10 +
       'MuteNoise needs the free VB-CABLE virtual microphone driver ' +

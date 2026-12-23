@@ -2,7 +2,9 @@
 import io
 import json
 
-from updater import APP_VERSION, check_for_update, is_newer, parse_version
+from updater import (APP_VERSION, check_for_update, clean_notes,
+                     download_update, is_newer, launch_installer,
+                     parse_version)
 
 
 class FakeResp(io.BytesIO):
@@ -99,6 +101,70 @@ def test_api_rate_limit_falls_back_to_releases_page():
     # Same version via fallback: reached GitHub, no update.
     info, ok = check_update_status(current="9.9.9", opener=opener)
     assert ok and info is None
+
+
+def test_release_notes_and_size_in_info():
+    payload = release("v9.9.9", body="## What's new\n- **Dark mode**\n"
+                      "- [Faster](https://example.test) mic",
+                      assets=[{"name": "MuteNoise-Setup.exe", "size": 4242,
+                               "browser_download_url":
+                               "https://example.test/setup.exe"}])
+    info = check_for_update(opener=opener_for(payload))
+    assert info["size"] == 4242
+    assert "What's new" in info["notes"]
+    assert "• Dark mode" in info["notes"]
+    assert "• Faster mic" in info["notes"]
+    assert "https://" not in info["notes"] and "**" not in info["notes"]
+    assert clean_notes("") == ""
+
+
+def test_download_update_streams_progress_and_verifies():
+    import os, tempfile
+    payload = b"MZ" + b"\0" * (2 * 1024 * 1024)
+    class DLResp(FakeResp):
+        headers = {"Content-Length": str(len(payload))}
+    seen = []
+    with tempfile.TemporaryDirectory() as d:
+        path = download_update(
+            {"download_url":
+             "https://example.test/releases/MuteNoise-Setup.exe",
+             "size": len(payload)},
+            dest_dir=d, progress_cb=lambda done, tot: seen.append((done, tot)),
+            opener=lambda req, timeout=None: DLResp(payload))
+        assert os.path.basename(path) == "MuteNoise-Setup.exe"
+        assert os.path.getsize(path) == len(payload)
+        assert seen[-1] == (len(payload), len(payload))
+        assert not os.path.exists(path + ".part")
+
+
+def test_download_update_rejects_bad_file():
+    import os, tempfile
+    for payload in (b"tiny", b"<html>" + b"x" * (2 * 1024 * 1024)):
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                download_update("https://example.test/MuteNoise-Setup.exe",
+                                dest_dir=d,
+                                opener=lambda req, timeout=None:
+                                FakeResp(payload))
+                raise AssertionError("bad download accepted")
+            except ValueError:
+                pass
+            assert os.listdir(d) == []  # no broken Setup left behind
+    try:
+        download_update("http://example.test/MuteNoise-Setup.exe")
+        raise AssertionError("http accepted")
+    except ValueError:
+        pass
+
+
+def test_launch_installer_silent_args():
+    calls = []
+    launch_installer("C:/tmp/MuteNoise-Setup.exe",
+                     runner=lambda argv: calls.append(argv))
+    assert calls == [["C:/tmp/MuteNoise-Setup.exe", "/VERYSILENT",
+                      "/SUPPRESSMSGBOXES", "/NORESTART",
+                      "/CLOSEAPPLICATIONS"]]
+
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):

@@ -68,6 +68,21 @@ class FakeWidget:
     def winfo_width(self):
         return 412
 
+    def insert(self, index, text):
+        self.kw["inserted"] = text
+
+    def yview(self, *a):
+        pass
+
+    def set(self, *a):
+        pass
+
+    def transient(self, master=None):
+        self.kw["transient"] = master
+
+    def winfo_viewable(self):
+        return not self.kw.get("withdrawn", False)
+
     def current(self, pos=None):
         if pos is None:
             return self._current
@@ -145,7 +160,8 @@ def _install_mocks():
     tk = types.ModuleType("tkinter")
     tk.Tk = FakeTk
     tk.Toplevel = FakeTk
-    for name in ("Label", "Button", "Frame", "Checkbutton", "Scale"):
+    for name in ("Label", "Button", "Frame", "Checkbutton", "Scale",
+                 "Text", "Scrollbar"):
         setattr(tk, name, type(name, (FakeWidget,), {}))
     tk.Canvas = FakeCanvas
     tk.BooleanVar = FakeVar
@@ -820,6 +836,98 @@ def test_wave_animation_draws_and_moves():
     a._exit_app()
     assert a._anim_id is None
 
+
+
+
+def test_update_dialog_skip_remembered_and_manual_reshows():
+    a = _make_app(theme="dark")
+    info = {"version": "9.9.9", "url": "https://example.test",
+            "download_url": "https://example.test/MuteNoise-Setup.exe",
+            "notes": "• Faster mic\n• Dark mode", "size": 123}
+    _saved.clear()
+    a._update_result(info, manual=False, ok=True)  # startup check
+    assert a._update_dialog is not None  # Skip/Update dialog popped
+    assert a._update_dialog.kw["bg"] == app_mod.THEMES["dark"]["bg"]
+    assert "Faster mic" in a._update_notes.kw["inserted"]
+    assert a._skip_btn.kw["text"] == "Skip"
+    assert a._update_now_btn.kw["text"] == "Update now"
+    a._skip_update()
+    assert a._update_dialog is None
+    assert _saved[-1]["skipped_update_version"] == "9.9.9"
+    assert a.update_btn.packed is False  # banner hidden after Skip
+    # Same version on next launch: no nagging dialog.
+    a._update_result(info, manual=False, ok=True)
+    assert a._update_dialog is None
+    # Manual check still shows it; newer version also pops.
+    a._update_result(info, manual=True, ok=True)
+    assert a._update_dialog is not None
+    a._skip_update()
+    a._update_result(dict(info, version="9.9.10"), manual=False, ok=True)
+    assert a._update_dialog is not None
+    # Bangla labels
+    b = _make_app(language="bn")
+    b._update_result(info, manual=False, ok=True)
+    assert b._skip_btn.kw["text"] == "বাদ দাও"
+    assert "এখনই" in b._update_now_btn.kw["text"]
+
+
+def test_update_downloads_in_app_and_installs_silently():
+    import time
+    a = _make_app()
+    a._autostart = True
+    launched = []
+    old_dl, old_launch = app_mod.download_update, app_mod.launch_installer
+    def fake_download(info, progress_cb=None):
+        progress_cb(50, 100)
+        progress_cb(100, 100)
+        return "/tmp/MuteNoise-Setup.exe"
+    app_mod.download_update = fake_download
+    app_mod.launch_installer = lambda path: launched.append(path)
+    try:
+        info = {"version": "9.9.9", "notes": "x",
+                "download_url": "https://example.test/s.exe", "size": 100}
+        a._update_result(info, manual=False, ok=True)
+        a._start_update_download()
+        for _ in range(100):
+            a._handle_update_queue()
+            if launched:
+                break
+            time.sleep(0.02)
+        assert launched == ["/tmp/MuteNoise-Setup.exe"]  # no GitHub visit
+        assert a._update_progress["value"] == 100
+        assert "Installing" in a._update_status.kw["text"]
+        # Shutdown for update keeps autostart (unlike explicit Exit).
+        _saved.clear()
+        a._shutdown_for_update()
+        assert a.destroyed and _saved[-1]["autostart"] is True
+    finally:
+        app_mod.download_update, app_mod.launch_installer = old_dl, old_launch
+
+
+def test_update_download_failure_offers_retry():
+    import time
+    a = _make_app()
+    old_dl = app_mod.download_update
+    def boom(info, progress_cb=None):
+        raise OSError("no internet")
+    app_mod.download_update = boom
+    try:
+        a._update_result({"version": "9.9.9", "notes": "",
+                          "download_url": "https://x.test/s.exe"},
+                         manual=True, ok=True)
+        # Empty notes -> fallback text shown
+        assert "Improvements" in a._update_notes.kw["inserted"]
+        a._start_update_download()
+        for _ in range(100):
+            a._handle_update_queue()
+            if not a._update_downloading:
+                break
+            time.sleep(0.02)
+        assert "Download failed" in a._update_status.kw["text"]
+        assert a._update_now_btn.kw["state"] == "normal"  # retry possible
+        assert a._skip_btn.kw["state"] == "normal"
+    finally:
+        app_mod.download_update = old_dl
 
 
 if __name__ == "__main__":
