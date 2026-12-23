@@ -310,6 +310,9 @@ def test_settings_strength_zero_migration():
     assert _clean_settings(
         {"strength": 0, "settings_version": 2})["strength"] == 0
     assert _clean_settings({})["strength"] == 100
+    assert _clean_settings({})["theme"] == "light"
+    assert _clean_settings({"theme": "dark"})["theme"] == "dark"
+    assert _clean_settings({"theme": "purple"})["theme"] == "light"
     assert _clean_settings(
         {"output_device_name": "CABLE Input"})["output_device_name"] \
         == "CABLE Input"

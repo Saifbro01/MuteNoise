@@ -6,6 +6,7 @@ Run: python app.py   (age README poro / read README first)
 """
 import base64
 import io
+import math
 import os
 import queue
 import re
@@ -43,7 +44,7 @@ except Exception:  # old checkout without embedded assets: file fallback
 try:
     from updater import APP_VERSION, check_update_status
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.2.0"
+    APP_VERSION = "1.3.0"
     check_update_status = None
 
 try:
@@ -100,6 +101,7 @@ STRINGS = {
         "win_off": "উইন্ডোজ অটো চালু বন্ধ।",
         "win_fail": "উইন্ডোজ অটো চালু সেট হলো না।",
         "check_update": "আপডেট দেখো",
+        "dark_mode": "🌙 ডার্ক", "light_mode": "☀ লাইট",
         "update_available": "নতুন আপডেট v{v} — ডাউনলোড করো",
         "up_to_date": "তুমি সর্বশেষ ভার্সনেই আছো (v{v})।",
         "update_fail": "আপডেট দেখা গেল না। ইন্টারনেট চেক করে আবার চেষ্টা করো।",
@@ -139,10 +141,26 @@ STRINGS = {
         "win_off": "Windows auto-start off.",
         "win_fail": "Could not set Windows startup (Windows only).",
         "check_update": "Check for updates",
+        "dark_mode": "🌙 Dark", "light_mode": "☀ Light",
         "update_available": "Update v{v} available — Download",
         "up_to_date": "You are on the latest version (v{v}).",
         "update_fail": "Could not check for updates. Check your internet and try again.",
     },
+}
+
+
+
+THEMES = {
+    "light": {"bg": "#f2f4f6", "panel": "#ffffff", "fg": "#14181d",
+              "muted": "#5f6b76", "button": "#e4e9ed",
+              "button_active": "#d3dce2", "canvas": "#e8f3ec",
+              "wave": "#1a9e4b", "wave2": "#7fd6a4", "strand": "#e07b39",
+              "green": "#157a39"},
+    "dark": {"bg": "#0f141a", "panel": "#1a222c", "fg": "#e8eef2",
+             "muted": "#9fb0bd", "button": "#24303c",
+             "button_active": "#2f3f4f", "canvas": "#122019",
+             "wave": "#2ee06f", "wave2": "#8ff0b3", "strand": "#ff9a4d",
+             "green": "#2ee06f"},
 }
 
 
@@ -278,8 +296,8 @@ class App(tk.Tk):
         self.title("MuteNoise - Mic Noise Suppression")
         self._window_icon = None
         self._set_window_icon()
-        self.geometry("440x470")
-        self.minsize(420, 450)
+        self.geometry("440x530")
+        self.minsize(420, 510)
         self._status_q = queue.Queue()
         self._cmd_q = queue.Queue()
         self._background = background
@@ -303,19 +321,32 @@ class App(tk.Tk):
         self.lang = self.settings.get("language", "en")
         if self.lang not in STRINGS:
             self.lang = "en"
+        self.theme = self.settings.get("theme", "light")
+        if self.theme not in THEMES:
+            self.theme = "light"
+        self._anim_phase = 0.0
+        self._anim_id = None
         pad = {"padx": 14, "pady": 5}
 
         # ---- Simple view (default): just Start, status, strength ----
         # Mic (Hands-Free headset preferred) and output (CABLE Input)
         # are auto-detected in _refresh(); manual device choice, bypass
         # and meters live behind the Advanced toggle below.
-        tk.Label(self, text="MuteNoise", font=("Segoe UI", 20, "bold")).pack(pady=(14, 0))
+        self.title_label = tk.Label(
+            self, text="MuteNoise", font=("Segoe UI", 20, "bold"))
+        self.title_label.pack(pady=(14, 0))
         self.subtitle_label = tk.Label(self, text="")
         self.subtitle_label.pack()
         self.version_label = tk.Label(
             self, text=f"v{APP_VERSION}", fg="gray",
             font=("Segoe UI", 8))
         self.version_label.pack()
+        # Animated header: gentle sound-wave bars + a sweeping strand.
+        # Redrawn ~16x/sec on a small canvas - negligible CPU, and the
+        # bars grow with the live clean-voice level while running.
+        self.wave_canvas = tk.Canvas(
+            self, height=54, highlightthickness=0, bd=0)
+        self.wave_canvas.pack(fill="x", padx=14, pady=(8, 2))
         # Hidden until a newer GitHub Release is found.
         self._update_info = None
         self.update_btn = tk.Button(
@@ -367,6 +398,9 @@ class App(tk.Tk):
         self.check_update_btn = tk.Button(
             bottom, text="", command=lambda: self._check_update(manual=True))
         self.check_update_btn.pack(side="left", padx=(0, 6))
+        self.theme_btn = tk.Button(bottom, text="", width=9,
+                                   command=self._toggle_theme)
+        self.theme_btn.pack(side="right", padx=(6, 0))
         self.lang_btn = tk.Button(bottom, text="", width=10,
                                   command=self._toggle_language)
         self.lang_btn.pack(side="right")
@@ -418,7 +452,9 @@ class App(tk.Tk):
         self.vad_label.pack(anchor="w", **pad)
 
         self._apply_language()
+        self._apply_theme()
         self._refresh()
+        self._anim_id = self.after(60, self._animate)
         if sd is None:
             self.status.config(
                 text="sounddevice library nai. setup.bat chalao. / "
@@ -531,11 +567,153 @@ class App(tk.Tk):
             self.update_btn.config(text=self.S("update_available").format(
                 v=self._update_info["version"]))
         self.lang_btn.config(text="English" if self.lang == "bn" else "বাংলা")
+        self.theme_btn.config(
+            text=self.S("light_mode" if self.theme == "dark"
+                        else "dark_mode"))
 
     def _toggle_language(self):
         self.lang = "en" if self.lang == "bn" else "bn"
         self._apply_language()
         self._save()
+
+    # ------------------------------------------------------------ theme
+    def _toggle_theme(self):
+        self.theme = "light" if self.theme == "dark" else "dark"
+        self._apply_language()
+        self._apply_theme()
+        self._save()
+
+    @staticmethod
+    def _all_widgets(widget):
+        yield widget
+        children = []
+        try:
+            children = widget.winfo_children()
+        except Exception:
+            pass
+        for child in children:
+            yield from App._all_widgets(child)
+
+    def _apply_theme(self):
+        """Recolour every widget for light/dark mode. Accent buttons
+        (Start/Donate/Update) keep their colours in both themes."""
+        t = THEMES[self.theme]
+        keep = {id(getattr(self, name, None)) for name in
+                ("start_btn", "donate_btn", "update_btn")}
+        muted = {id(getattr(self, name, None)) for name in
+                 ("subtitle_label", "version_label", "device_info",
+                  "hint_label", "vad_label")}
+        roots = [self]
+        donate = getattr(self, "donate_win", None)
+        if donate is not None:
+            roots.append(donate)
+        for root in roots:
+            try:
+                root.config(bg=t["bg"])
+            except Exception:
+                pass
+            for w in self._all_widgets(root):
+                if id(w) in keep or w is root:
+                    continue
+                try:
+                    if isinstance(w, tk.Canvas):
+                        w.config(bg=t["canvas"])
+                    elif isinstance(w, (tk.Frame, tk.Label, tk.Checkbutton)):
+                        w.config(bg=t["bg"],
+                                 fg=t["muted"] if id(w) in muted
+                                 else t["fg"])
+                        if isinstance(w, tk.Checkbutton):
+                            w.config(activebackground=t["bg"],
+                                     activeforeground=t["fg"],
+                                     selectcolor=t["panel"])
+                    elif isinstance(w, tk.Button):
+                        w.config(bg=t["button"], fg=t["fg"],
+                                 activebackground=t["button_active"],
+                                 activeforeground=t["fg"])
+                    elif isinstance(w, tk.Scale):
+                        w.config(bg=t["bg"], fg=t["fg"],
+                                 troughcolor=t["button"],
+                                 activebackground=t["wave"],
+                                 highlightthickness=0)
+                except Exception:
+                    pass
+        # Status keeps its meaning: green while running, muted else.
+        try:
+            if self.running:
+                self.status.config(bg=t["bg"], fg=t["green"])
+            else:
+                self.status.config(bg=t["bg"], fg=t["muted"])
+        except Exception:
+            pass
+        # ttk widgets (mic dropdown + level meters)
+        try:
+            style = ttk.Style(self)
+            style.theme_use("clam")
+            style.configure("TCombobox", fieldbackground=t["panel"],
+                            background=t["button"], foreground=t["fg"],
+                            arrowcolor=t["fg"])
+            style.map("TCombobox",
+                      fieldbackground=[("readonly", t["panel"])],
+                      foreground=[("readonly", t["fg"])])
+            style.configure("TProgressbar", background=t["wave"],
+                            troughcolor=t["button"], borderwidth=0)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ animation
+    def _animate(self):
+        """Header wave animation: bars breathe gently when idle and
+        dance with the clean-voice level while running. Small canvas,
+        ~16 fps, a few dozen shapes - no measurable lag."""
+        if self._closed:
+            return
+        try:
+            self._draw_wave()
+        except Exception:
+            pass
+        self._anim_id = self.after(60, self._animate)
+
+    def _draw_wave(self):
+        c = self.wave_canvas
+        t = THEMES[self.theme]
+        try:
+            width = c.winfo_width()
+        except Exception:
+            width = 0
+        if not width or width < 50:
+            width = 412
+        height = 54
+        mid = height / 2
+        self._anim_phase += 0.18
+        level = 0.0
+        if self.running:
+            try:
+                level = min(1.0, float(self.engine.out_level) * 3.0)
+            except Exception:
+                level = 0.0
+        c.delete("all")
+        bars = 36
+        gap = width / bars
+        for i in range(bars):
+            x = gap * (i + 0.5)
+            wave = (math.sin(self._anim_phase + i * 0.55) * 0.5
+                    + math.sin(self._anim_phase * 0.6 + i * 0.23) * 0.5)
+            amp = 3 + abs(wave) * (5 + level * 18)
+            colour = t["wave"] if i % 3 else t["wave2"]
+            c.create_line(x, mid - amp, x, mid + amp,
+                          fill=colour, width=3, capstyle="round")
+        # Sweeping orange strand across the bars, like the reel.
+        points = []
+        for i in range(25):
+            x = width * i / 24
+            y = mid + math.sin(self._anim_phase * 0.8 + i * 0.45) * 10
+            points.extend([x, y])
+        c.create_line(*points, fill=t["strand"], width=2, smooth=True)
+        if self.running:
+            # Pulsing dot = live.
+            r = 4 + 2 * abs(math.sin(self._anim_phase))
+            c.create_oval(width - 18 - r, 8 - r / 2, width - 18 + r,
+                          8 + r / 2, fill=t["wave"], outline="")
 
     # ------------------------------------------------------------ donate
     @staticmethod
@@ -598,6 +776,7 @@ class App(tk.Tk):
                       DONATE["sponsors_url"])).pack(pady=2)
         tk.Button(win, text=self.S("close"),
                   command=win.destroy).pack(pady=6)
+        self._apply_theme()
         show("mfs_qr")
 
     # ------------------------------------------------------------ devices
@@ -606,13 +785,13 @@ class App(tk.Tk):
         if self.advanced_open:
             self.advanced_frame.pack(fill="x")
             self.advanced_btn.config(text=self.S("advanced") + " -")
-            self.geometry("480x760")
+            self.geometry("480x820")
             self.minsize(440, 700)
         else:
             self.advanced_frame.pack_forget()
             self.advanced_btn.config(text=self.S("advanced") + " +")
-            self.geometry("440x470")
-            self.minsize(420, 450)
+            self.geometry("440x530")
+            self.minsize(420, 510)
 
     @staticmethod
     def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False,
@@ -730,6 +909,7 @@ class App(tk.Tk):
                 self.settings.get("startup_auto_enabled")),
             "minimize_to_tray": bool(self.tray_var.get()),
             "language": self.lang,
+            "theme": self.theme,
             "previous_default_mic_ids": dict(
                 self.settings.get("previous_default_mic_ids") or {}),
         })
@@ -1036,6 +1216,12 @@ class App(tk.Tk):
             except Exception:
                 pass
             self.tray_icon = None
+        if getattr(self, "_anim_id", None) is not None:
+            try:
+                self.after_cancel(self._anim_id)
+            except Exception:
+                pass
+            self._anim_id = None
         if self._tick_id is not None:
             try:
                 self.after_cancel(self._tick_id)

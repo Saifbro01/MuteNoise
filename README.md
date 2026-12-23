@@ -59,6 +59,12 @@ python demo_offline.py your-recording.mp3
 - 🔒 Your voice never leaves your PC (only an update check touches the internet)
 - ⬆️ Auto update check via GitHub Releases
 
+## Dark mode & animation / ডার্ক মোড ও অ্যানিমেশন
+
+Tap **🌙 Dark** (bottom row) for dark mode; your choice is remembered.
+The header shows a live sound-wave animation that dances with your
+clean voice while running.
+
 ## Updates / আপডেট
 
 MuteNoise checks GitHub Releases on startup. When a newer version is

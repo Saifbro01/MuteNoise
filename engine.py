@@ -326,6 +326,7 @@ DEFAULT_SETTINGS = {
     "startup_auto_enabled": False,
     "minimize_to_tray": True,
     "language": "en",
+    "theme": "light",
     "virtual_mic_original": "",
     "previous_default_mic_ids": {},
     "settings_version": 2,
@@ -359,6 +360,8 @@ def _clean_settings(saved):
     data["settings_version"] = 2
     if saved.get("language") in ("bn", "en"):
         data["language"] = saved["language"]
+    if saved.get("theme") in ("light", "dark"):
+        data["theme"] = saved["theme"]
     saved_defaults = saved.get("previous_default_mic_ids")
     if isinstance(saved_defaults, dict):
         data["previous_default_mic_ids"] = {

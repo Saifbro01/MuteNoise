@@ -15,10 +15,10 @@ release exists. There is also a **Check for updates** button in the app.
 3. Push the code to `main`.
 4. Create a version tag and push it, e.g.:
    ```
-   git tag v1.2.0
-   git push origin v1.2.0
+   git tag v1.3.0
+   git push origin v1.3.0
    ```
-   (Or on github.com: Releases → Draft a new release → tag `v1.2.0`.)
+   (Or on github.com: Releases → Draft a new release → tag `v1.3.0`.)
 5. The **Build MuteNoise** workflow builds `MuteNoise-Setup.exe` +
    portable `MuteNoise.exe` and attaches them to the GitHub Release
    automatically (tag builds only).
@@ -28,7 +28,7 @@ release exists. There is also a **Check for updates** button in the app.
 
 ## Notes
 
-- Tag must match `APP_VERSION` (`v1.2.0` tag ⇔ `APP_VERSION = "1.2.0"`),
+- Tag must match `APP_VERSION` (`v1.3.0` tag ⇔ `APP_VERSION = "1.2.0"`),
   otherwise apps will keep offering / never offer the update.
 - Pre-releases and drafts are ignored by the update check.
 - The app never auto-installs; the user clicks Download themselves.

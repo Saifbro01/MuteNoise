@@ -1,6 +1,6 @@
 """MuteNoise update check via GitHub Releases.
 
-The "server" is GitHub: publishing a version tag (v1.2.0) triggers the
+The "server" is GitHub: publishing a version tag (v1.3.0) triggers the
 Build workflow, which attaches MuteNoise-Setup.exe + portable exe to a
 GitHub Release. Installed apps ask the GitHub API for the latest
 release and offer the download when it is newer than APP_VERSION.
@@ -11,7 +11,7 @@ check_for_update() returns None and the app carries on normally.
 import json
 import urllib.request
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")

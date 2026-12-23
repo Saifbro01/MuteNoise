@@ -29,6 +29,9 @@ class FakeVar:
 class FakeWidget:
     def __init__(self, master=None, **kw):
         self.master = master
+        self.children = []
+        if master is not None and hasattr(master, "children"):
+            master.children.append(self)
         self.kw = dict(kw)
         self.pack_kw = None
         self.packed = False
@@ -59,10 +62,33 @@ class FakeWidget:
     def __getitem__(self, k):
         return self._items.get(k)
 
+    def winfo_children(self):
+        return list(self.children)
+
+    def winfo_width(self):
+        return 412
+
     def current(self, pos=None):
         if pos is None:
             return self._current
         self._current = pos
+
+
+class FakeCanvas(FakeWidget):
+    def __init__(self, master=None, **kw):
+        super().__init__(master, **kw)
+        self.shapes = []
+
+    def delete(self, *a):
+        self.shapes = []
+
+    def create_line(self, *a, **kw):
+        self.shapes.append(("line", a, kw))
+        return len(self.shapes)
+
+    def create_oval(self, *a, **kw):
+        self.shapes.append(("oval", a, kw))
+        return len(self.shapes)
 
 
 class FakeTk(FakeWidget):
@@ -120,7 +146,8 @@ def _install_mocks():
     tk.Tk = FakeTk
     tk.Toplevel = FakeTk
     for name in ("Label", "Button", "Frame", "Checkbutton", "Scale"):
-        setattr(tk, name, FakeWidget)
+        setattr(tk, name, type(name, (FakeWidget,), {}))
+    tk.Canvas = FakeCanvas
     tk.BooleanVar = FakeVar
     tk.DoubleVar = FakeVar
     messagebox = types.ModuleType("tkinter.messagebox")
@@ -129,6 +156,21 @@ def _install_mocks():
     ttk = types.ModuleType("tkinter.ttk")
     ttk.Combobox = FakeWidget
     ttk.Progressbar = FakeWidget
+
+    class FakeStyle:
+        def __init__(self, master=None):
+            self.configured = {}
+
+        def theme_use(self, name):
+            self.theme = name
+
+        def configure(self, name, **kw):
+            self.configured[name] = kw
+
+        def map(self, name, **kw):
+            self.configured[name + ":map"] = kw
+
+    ttk.Style = FakeStyle
     tk.messagebox = messagebox
     tk.ttk = ttk
     sys.modules["tkinter"] = tk
@@ -244,7 +286,7 @@ _settings = {
     "input_device_name": "", "output_device_name": "CABLE Input",
     "strength": 90, "bypass": False,
     "autostart": False, "windows_startup": False,
-    "minimize_to_tray": True, "language": "en"}
+    "minimize_to_tray": True, "language": "en", "theme": "light"}
 app_mod.load_settings = lambda: dict(_settings)
 app_mod.save_settings = lambda data: _saved.append(dict(data)) or True
 
@@ -280,7 +322,7 @@ def _make_app(**over):
         "input_device_name": "", "output_device_name": "CABLE Input",
         "strength": 90, "bypass": False,
         "autostart": False, "windows_startup": False,
-        "minimize_to_tray": True, "language": "en"})
+        "minimize_to_tray": True, "language": "en", "theme": "light"})
     _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
@@ -725,6 +767,56 @@ def test_close_x_not_off_stop_exit_off():
     a._start_stop()  # Stop inside app: OFF
     assert not a.running and calls == [True, False]
     assert "background" in a.status.kw["text"]
+
+
+def test_dark_mode_toggle_persists_and_recolours():
+    a = _make_app()
+    assert a.theme == "light"
+    assert a.kw["bg"] == app_mod.THEMES["light"]["bg"]
+    assert "Dark" in a.theme_btn.kw["text"]
+    _saved.clear()
+    a._toggle_theme()
+    assert a.theme == "dark"
+    assert a.kw["bg"] == app_mod.THEMES["dark"]["bg"]
+    assert a.title_label.kw["fg"] == app_mod.THEMES["dark"]["fg"]
+    assert a.wave_canvas.kw["bg"] == app_mod.THEMES["dark"]["canvas"]
+    assert "Light" in a.theme_btn.kw["text"]
+    assert _saved[-1]["theme"] == "dark"  # remembered for next launch
+    # Accent buttons keep their colour in dark mode
+    assert a.start_btn.kw["bg"] in ("#1a9e4b", "#c0392b")
+    assert a.donate_btn.kw["bg"] == "#e91e63"
+    a._toggle_theme()
+    assert a.theme == "light" and _saved[-1]["theme"] == "light"
+    # Saved dark choice is honoured on launch; Bangla label works
+    b = _make_app(theme="dark", language="bn")
+    assert b.theme == "dark"
+    assert b.kw["bg"] == app_mod.THEMES["dark"]["bg"]
+    assert "লাইট" in b.theme_btn.kw["text"]
+    # Corrupt theme value falls back to light, never crashes
+    c = _make_app(theme="purple")
+    assert c.theme == "light"
+
+
+def test_wave_animation_draws_and_moves():
+    a = _make_app()
+    a._draw_wave()
+    first = list(a.wave_canvas.shapes)
+    assert len(first) >= 37  # 36 bars + strand
+    a._draw_wave()
+    second = list(a.wave_canvas.shapes)
+    assert first != second  # phase moved -> animation
+    # Running adds the pulsing live dot and bigger bars
+    a.running = True
+    a.engine.out_level = 0.3
+    a._draw_wave()
+    assert any(kind == "oval" for kind, _a, _kw in a.wave_canvas.shapes)
+    a.running = False
+    # Animation loop reschedules itself and stops cleanly on exit
+    a._animate()
+    assert a._anim_id is not None
+    a._exit_app()
+    assert a._anim_id is None
+
 
 
 if __name__ == "__main__":
