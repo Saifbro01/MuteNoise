@@ -44,7 +44,7 @@ except Exception:  # old checkout without embedded assets: file fallback
 try:
     from updater import APP_VERSION, check_update_status
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.3.0"
+    APP_VERSION = "1.3.1"
     check_update_status = None
 
 try:

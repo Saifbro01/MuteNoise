@@ -75,6 +75,31 @@ def test_bad_json_is_silent():
     assert check_for_update(opener=bad) is None
 
 
+
+
+def test_api_rate_limit_falls_back_to_releases_page():
+    import urllib.error
+    from updater import check_update_status
+
+    class PageResp(FakeResp):
+        def geturl(self):
+            return ("https://github.com/Saifbro01/MuteNoise"
+                    "/releases/tag/v9.9.9")
+
+    def opener(req, timeout=None):
+        if "api.github.com" in req.full_url:
+            raise urllib.error.HTTPError(
+                req.full_url, 403, "rate limit exceeded", {}, None)
+        return PageResp(b"<html></html>")
+
+    info, ok = check_update_status(current="1.2.0", opener=opener)
+    assert ok and info["version"] == "9.9.9"
+    assert info["download_url"].endswith(
+        "/releases/download/v9.9.9/MuteNoise-Setup.exe")
+    # Same version via fallback: reached GitHub, no update.
+    info, ok = check_update_status(current="9.9.9", opener=opener)
+    assert ok and info is None
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

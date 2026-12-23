@@ -9,9 +9,11 @@ No account, no extra server, no cost. Offline / API failure is silent:
 check_for_update() returns None and the app carries on normally.
 """
 import json
+import re
+import ssl
 import urllib.request
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")
@@ -54,25 +56,72 @@ def check_for_update(current=APP_VERSION, timeout=5, opener=None):
     return info
 
 
-def check_update_status(current=APP_VERSION, timeout=5, opener=None):
-    """(info_or_None, reached_github_bool). Never raises."""
+def _ssl_context():
+    """certifi CA bundle when available (frozen exe), else system."""
     try:
-        req = urllib.request.Request(LATEST_RELEASE_API, headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": f"MuteNoise/{current}",
-        })
-        open_fn = opener or urllib.request.urlopen
-        with open_fn(req, timeout=timeout) as resp:
-            release = json.loads(resp.read().decode("utf-8"))
-        tag = release.get("tag_name") or ""
-        if not tag or release.get("draft") or release.get("prerelease"):
-            return None, True
-        if not is_newer(tag, current):
-            return None, True
-        return {
-            "version": tag.lstrip("vV"),
-            "url": release.get("html_url") or RELEASES_PAGE,
-            "download_url": _pick_download_url(release),
-        }, True
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
     except Exception:
-        return None, False
+        return None
+
+
+def _open(opener, req, timeout):
+    if opener is not None:
+        return opener(req, timeout=timeout)
+    ctx = _ssl_context()
+    if ctx is not None:
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def _info(tag, current, url=None, download_url=None):
+    if not is_newer(tag, current):
+        return None
+    version = tag.lstrip("vV")
+    return {
+        "version": version,
+        "url": url or f"https://github.com/{REPO}/releases/tag/{tag}",
+        "download_url": download_url or (
+            f"https://github.com/{REPO}/releases/download/"
+            f"{tag}/MuteNoise-Setup.exe"),
+    }
+
+
+def _check_via_api(current, timeout, opener):
+    req = urllib.request.Request(LATEST_RELEASE_API, headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": f"MuteNoise/{current}",
+        "X-GitHub-Api-Version": "2022-11-28",
+    })
+    with _open(opener, req, timeout) as resp:
+        release = json.loads(resp.read().decode("utf-8"))
+    tag = release.get("tag_name") or ""
+    if not tag or release.get("draft") or release.get("prerelease"):
+        return None
+    return _info(tag, current, release.get("html_url"),
+                 _pick_download_url(release))
+
+
+def _check_via_page(current, timeout, opener):
+    """Fallback when api.github.com rate-limits (403, 60/hr/IP
+    unauthenticated): github.com/releases/latest redirects to
+    /releases/tag/vX.Y.Z and is not API-rate-limited."""
+    req = urllib.request.Request(RELEASES_PAGE, headers={
+        "User-Agent": f"MuteNoise/{current}",
+    })
+    with _open(opener, req, timeout) as resp:
+        final_url = resp.geturl()
+    match = re.search(r"/releases/tag/(v?[0-9][^/?#]*)", final_url or "")
+    if not match:
+        raise ValueError("no release tag in redirect")
+    return _info(match.group(1), current, final_url)
+
+
+def check_update_status(current=APP_VERSION, timeout=10, opener=None):
+    """(info_or_None, reached_github_bool). Never raises."""
+    for check in (_check_via_api, _check_via_page):
+        try:
+            return check(current, timeout, opener), True
+        except Exception:
+            continue
+    return None, False
