@@ -47,7 +47,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.6.0"
+    APP_VERSION = "1.7.0"
     check_update_status = download_update = launch_installer = None
 
 try:
@@ -207,12 +207,16 @@ THEMES = {
               "muted": "#5f6b76", "button": "#e4e9ed",
               "button_active": "#d3dce2", "canvas": "#e8f3ec",
               "wave": "#1a9e4b", "wave2": "#7fd6a4", "strand": "#e07b39",
-              "green": "#157a39"},
+              "green": "#157a39", "red": "#c0392b", "orange": "#a85b00",
+              "border": "#c3ced6", "select_bg": "#cfe3d6",
+              "select_fg": "#14181d", "disabled": "#8a959e"},
     "dark": {"bg": "#0f141a", "panel": "#1a222c", "fg": "#e8eef2",
              "muted": "#9fb0bd", "button": "#24303c",
              "button_active": "#2f3f4f", "canvas": "#122019",
              "wave": "#2ee06f", "wave2": "#8ff0b3", "strand": "#ff9a4d",
-             "green": "#2ee06f"},
+             "green": "#2ee06f", "red": "#ff7b72", "orange": "#ffb86b",
+             "border": "#33424f", "select_bg": "#1f4d33",
+             "select_fg": "#e8eef2", "disabled": "#647684"},
 }
 
 
@@ -356,14 +360,33 @@ class App(tk.Tk):
         self.tray_icon = None
         self._tick_id = None
         self._closed = False
+        self._message_win = None
+        self.donate_win = None
+        # Theme first, before any widget exists: no white flash and
+        # even the missing-library screen follows dark/light.
+        try:
+            self.settings = load_settings()
+        except Exception:
+            self.settings = {}
+        self.theme = self.settings.get("theme", "light")
+        if self.theme not in THEMES:
+            self.theme = "light"
+        self._apply_option_defaults()
+        try:
+            self.config(bg=THEMES[self.theme]["bg"])
+        except Exception:
+            pass
+        self._apply_titlebar(self)
         if _ENGINE_ERROR is not None:
-            tk.Label(self, text="MuteNoise", font=("Segoe UI", 18, "bold")).pack(pady=20)
-            tk.Label(self, wraplength=420, justify="left", fg="red", text=(
+            t = THEMES[self.theme]
+            tk.Label(self, text="MuteNoise", bg=t["bg"], fg=t["fg"],
+                     font=("Segoe UI", 18, "bold")).pack(pady=20)
+            tk.Label(self, wraplength=420, justify="left", bg=t["bg"],
+                     fg=t["red"], text=(
                 "Library paoa jay nai. setup.bat chalao, tarpor abar try "
                 "koro.\n\nMissing library - run setup.bat first.\n\n"
                 f"Details: {_ENGINE_ERROR}")).pack(padx=20)
             return
-        self.settings = load_settings()
         self.engine = LiveEngine(on_status=self._engine_status)
         self.running = False
         self.advanced_open = False
@@ -373,9 +396,6 @@ class App(tk.Tk):
         self.lang = self.settings.get("language", "en")
         if self.lang not in STRINGS:
             self.lang = "en"
-        self.theme = self.settings.get("theme", "light")
-        if self.theme not in THEMES:
-            self.theme = "light"
         self._anim_phase = 0.0
         self._anim_id = None
         pad = {"padx": 14, "pady": 5}
@@ -390,7 +410,7 @@ class App(tk.Tk):
         self.subtitle_label = tk.Label(self, text="")
         self.subtitle_label.pack()
         self.version_label = tk.Label(
-            self, text=f"v{APP_VERSION}", fg="gray",
+            self, text=f"v{APP_VERSION}",
             font=("Segoe UI", 8))
         self.version_label.pack()
         # Animated header: gentle sound-wave bars + a sweeping strand.
@@ -418,9 +438,10 @@ class App(tk.Tk):
         self.start_btn.pack(pady=(16, 6))
 
         self.status = tk.Label(self, text="",
-                               fg="gray", wraplength=400, justify="center")
+                               wraplength=400, justify="center")
+        self.status._mn_role = "muted"
         self.status.pack(padx=14, pady=4)
-        self.device_info = tk.Label(self, text="", fg="gray",
+        self.device_info = tk.Label(self, text="",
                                     font=("Segoe UI", 9),
                                     wraplength=400, justify="center")
         self.device_info.pack(padx=14, pady=2)
@@ -439,7 +460,7 @@ class App(tk.Tk):
         scale.pack(fill="x", **pad)
         # Save once when the slider is released, not on every tick.
         scale.bind("<ButtonRelease-1>", lambda _e: self._save())
-        self.hint_label = tk.Label(self, text="", fg="gray")
+        self.hint_label = tk.Label(self, text="")
         self.hint_label.pack(anchor="w", **pad)
         self.simple_meter = ttk.Progressbar(self, maximum=100)
         self.simple_meter.pack(fill="x", padx=14, pady=(2, 6))
@@ -469,7 +490,7 @@ class App(tk.Tk):
         self.lang_btn.pack(side="right")
 
         self.advanced_btn = tk.Button(
-            self, text="Advanced / Bistarito +", relief="flat", fg="gray",
+            self, text="Advanced / Bistarito +", relief="flat",
             command=self._toggle_advanced)
         self.advanced_btn.pack(pady=(8, 4))
 
@@ -519,7 +540,8 @@ class App(tk.Tk):
         self.out_level_label.pack(anchor="w", **pad)
         self.out_meter = ttk.Progressbar(adv, maximum=100)
         self.out_meter.pack(fill="x", **pad)
-        self.vad_label = tk.Label(adv, text="", fg="gray")
+        self.vad_label = tk.Label(adv, text="")
+        self.vad_label._mn_role = "muted"
         self.vad_label.pack(anchor="w", **pad)
 
         self._apply_language()
@@ -529,7 +551,7 @@ class App(tk.Tk):
         if sd is None:
             self.status.config(
                 text="sounddevice library nai. setup.bat chalao. / "
-                     "Missing library - run setup.bat.", fg="red")
+                     "Missing library - run setup.bat.", fg=self._fg(self.status, "red"))
             self.start_btn.config(state="disabled")
         if self.win_startup_var.get():
             self._set_windows_startup(True)  # path bodle gele fix hoye jabe
@@ -543,7 +565,7 @@ class App(tk.Tk):
             if self.tray_icon is not None:
                 self.withdraw()
         if self._autostart and sd is not None:
-            self.status.config(text=self.S("status_auto"), fg="gray")
+            self.status.config(text=self.S("status_auto"), fg=self._fg(self.status, "muted"))
             self.after(300, self._auto_start)
         # Silent update check against GitHub Releases (background
         # thread; offline failure shows nothing).
@@ -553,8 +575,7 @@ class App(tk.Tk):
     def _check_update(self, manual=False):
         if check_update_status is None:
             if manual:
-                messagebox.showinfo(
-                    "MuteNoise", self.S("update_fail"))
+                self._show_message("MuteNoise", self.S("update_fail"))
             return
 
         def work():
@@ -586,7 +607,7 @@ class App(tk.Tk):
                 else:
                     self._show_update_dialog()
         elif manual:
-            messagebox.showinfo(
+            self._show_message(
                 "MuteNoise",
                 self.S("up_to_date").format(v=APP_VERSION) if ok
                 else self.S("update_fail"))
@@ -668,6 +689,7 @@ class App(tk.Tk):
             command=self._start_update_download)
         self._update_now_btn.pack(side="right", expand=True,
                                   fill="x", padx=(10, 0))
+        self._apply_theme()
         try:
             win.lift()
             win.focus_force()
@@ -699,7 +721,7 @@ class App(tk.Tk):
             return
         if download_update is None or launch_installer is None:
             self._update_status.config(
-                text=self.S("update_download_fail"), fg="red")
+                text=self.S("update_download_fail"), fg=self._fg(self._update_status, "red"))
             return
         self._update_downloading = True
         self._skip_btn.config(state="disabled")
@@ -742,7 +764,7 @@ class App(tk.Tk):
                     if self._update_dialog:
                         self._update_status.config(
                             text=self.S("update_download_fail"),
-                            fg="red")
+                            fg=self._fg(self._update_status, "red"))
                         self._skip_btn.config(state="normal")
                         self._update_now_btn.config(state="normal")
         except queue.Empty:
@@ -759,7 +781,7 @@ class App(tk.Tk):
             self._update_downloading = False
             if self._update_dialog:
                 self._update_status.config(
-                    text=self.S("update_download_fail"), fg="red")
+                    text=self.S("update_download_fail"), fg=self._fg(self._update_status, "red"))
                 self._skip_btn.config(state="normal")
                 self._update_now_btn.config(state="normal")
             return
@@ -833,8 +855,12 @@ class App(tk.Tk):
         self.subtitle_label.config(text=self.S("subtitle"))
         self.start_btn.config(
             text=self.S("stop") if self.running else self.S("start"))
-        if not self.running:
-            self.status.config(text=self.S("status_off"), fg="gray")
+        if not self.running and getattr(
+                self.status, "_mn_role", "muted") == "muted":
+            # Don't wipe a red/green status message on language or
+            # theme toggle; _apply_theme recolours it by role.
+            self.status.config(text=self.S("status_off"),
+                               fg=self._fg(self.status, "muted"))
         self.strength_label.config(text=self.S("strength"))
         self.hint_label.config(text=self.S("strength_hint"))
         self.advanced_btn.config(
@@ -847,7 +873,7 @@ class App(tk.Tk):
         self.on_demand_cb.config(text=self.S("mic_on_demand"))
         self.mic_level_label.config(text=self.S("mic_level"))
         self.out_level_label.config(text=self.S("out_level"))
-        self.vad_label.config(text=self.S("vad") + "-", fg="gray")
+        self.vad_label.config(text=self.S("vad") + "-", fg=self._fg(self.vad_label, "muted"))
         self.donate_btn.config(text=self.S("donate"))
         self.test_btn.config(text=self.S("noise_test"))
         self.check_update_btn.config(text=self.S("check_update"))
@@ -882,78 +908,291 @@ class App(tk.Tk):
         for child in children:
             yield from App._all_widgets(child)
 
+    # ------------------------------------------------------------ theme
+    def _c(self, role):
+        return THEMES[getattr(self, "theme", "light")][role]
+
+    def _fg(self, widget, role):
+        """Semantic colour (muted/green/red/orange) that survives a
+        theme toggle: remember the role on the widget, return the
+        current theme's colour for it."""
+        try:
+            widget._mn_role = role
+        except Exception:
+            pass
+        return self._c(role)
+
+    def _apply_option_defaults(self):
+        """Tk option database: every widget created from now on
+        (dialogs, combobox popdown list) starts themed, so nothing
+        flashes or stays white in dark mode."""
+        t = THEMES[getattr(self, "theme", "light")]
+        opts = {
+            "*background": t["bg"], "*foreground": t["fg"],
+            "*activeBackground": t["button_active"],
+            "*activeForeground": t["fg"],
+            "*selectBackground": t["select_bg"],
+            "*selectForeground": t["select_fg"],
+            "*disabledForeground": t["disabled"],
+            "*highlightBackground": t["bg"],
+            "*highlightColor": t["border"],
+            "*insertBackground": t["fg"],
+            "*troughColor": t["button"],
+            # Mic dropdown popdown list (a Listbox inside ttk)
+            "*TCombobox*Listbox.background": t["panel"],
+            "*TCombobox*Listbox.foreground": t["fg"],
+            "*TCombobox*Listbox.selectBackground": t["select_bg"],
+            "*TCombobox*Listbox.selectForeground": t["select_fg"],
+            "*TCombobox*Listbox.highlightThickness": "0",
+            "*TCombobox*Listbox.borderWidth": "0",
+        }
+        for pattern, value in opts.items():
+            try:
+                self.option_add(pattern, value)
+            except Exception:
+                pass
+
+    def _apply_titlebar(self, win):
+        """Dark Windows title bar in dark mode (DWM immersive dark),
+        light again in light mode. Best-effort, Windows 10/11."""
+        try:
+            import ctypes
+            win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+            if not hwnd:
+                hwnd = win.winfo_id()
+            value = ctypes.c_int(
+                1 if getattr(self, "theme", "light") == "dark" else 0)
+            for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                        hwnd, attr, ctypes.byref(value),
+                        ctypes.sizeof(value)) == 0:
+                    break
+        except Exception:
+            pass
+
+    def _show_message(self, title, text, error=False):
+        """Themed replacement for native messagebox (which stays
+        white in dark mode)."""
+        self._message_text = text
+        try:
+            old = getattr(self, "_message_win", None)
+            if old is not None:
+                old.destroy()
+        except Exception:
+            pass
+        try:
+            win = tk.Toplevel(self)
+        except Exception:
+            try:
+                (messagebox.showerror if error
+                 else messagebox.showinfo)(title, text)
+            except Exception:
+                pass
+            return
+        self._message_win = win
+        win.title(title)
+        win.geometry("400x240")
+        win.minsize(340, 200)
+        try:
+            win.transient(self)
+        except Exception:
+            pass
+        tk.Label(win, text=title, font=("Segoe UI", 14, "bold")).pack(
+            pady=(16, 6), padx=16)
+        msg = tk.Label(win, text=text, wraplength=360, justify="center")
+        msg._mn_role = "red" if error else "fg"
+        msg.pack(padx=16, pady=4, fill="both", expand=True)
+        self._message_label = msg
+
+        def close():
+            self._message_win = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+        self._message_ok_btn = tk.Button(
+            win, text=self.S("close") if hasattr(self, "lang") else "OK",
+            width=14, font=("Segoe UI", 11, "bold"),
+            bg="#c0392b" if error else "#1565c0", fg="white",
+            activebackground="#96281b" if error else "#0d47a1",
+            activeforeground="white", command=close)
+        self._message_ok_btn.pack(pady=14)
+        win.protocol("WM_DELETE_WINDOW", close)
+        self._apply_theme()
+        try:
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
+
     def _apply_theme(self):
-        """Recolour every widget for light/dark mode. Accent buttons
-        (Start/Donate/Update) keep their colours in both themes."""
+        """Recolour EVERY widget for light/dark: main window, all
+        open dialogs, dropdown popdown, scrollbars, meters, slider,
+        checkboxes, disabled states and title bars. No white patches.
+        Accent buttons (Start/Donate/Update/Record/OK) keep colour."""
         t = THEMES[self.theme]
+        self._apply_option_defaults()
         keep = {id(getattr(self, name, None)) for name in
                 ("start_btn", "donate_btn", "update_btn",
-                 "_update_now_btn")}
+                 "_update_now_btn", "_test_record_btn",
+                 "_message_ok_btn")}
         muted = {id(getattr(self, name, None)) for name in
                  ("subtitle_label", "version_label", "device_info",
-                  "hint_label", "vad_label")}
+                  "hint_label", "vad_label", "advanced_btn",
+                  "_donate_note")}
         roots = [self]
-        donate = getattr(self, "donate_win", None)
-        if donate is not None:
-            roots.append(donate)
-        update_win = getattr(self, "_update_dialog", None)
-        if update_win is not None:
-            roots.append(update_win)
-        test_win = getattr(self, "_test_win", None)
-        if test_win is not None:
-            roots.append(test_win)
+        for name in ("donate_win", "_update_dialog", "_test_win",
+                     "_message_win"):
+            win = getattr(self, name, None)
+            if win is not None and win not in roots:
+                roots.append(win)
         for root in roots:
             try:
                 root.config(bg=t["bg"])
             except Exception:
                 pass
+            self._apply_titlebar(root)
             for w in self._all_widgets(root):
-                if id(w) in keep or w is root:
+                if w is root:
                     continue
                 try:
-                    if isinstance(w, tk.Text):
-                        w.config(bg=t["panel"], fg=t["fg"])
+                    if id(w) in keep:
+                        # Accent colour stays; kill white raised
+                        # edges / focus ring / pale disabled text.
+                        w.config(relief="flat", bd=0,
+                                 highlightthickness=0,
+                                 disabledforeground="#cfd8dc")
+                    elif isinstance(w, tk.Text):
+                        w.config(bg=t["panel"], fg=t["fg"],
+                                 insertbackground=t["fg"],
+                                 selectbackground=t["select_bg"],
+                                 selectforeground=t["select_fg"],
+                                 inactiveselectbackground=t["select_bg"],
+                                 highlightthickness=0, bd=0,
+                                 relief="flat")
+                    elif isinstance(w, tk.Scrollbar):
+                        w.config(bg=t["button"], troughcolor=t["panel"],
+                                 activebackground=t["button_active"],
+                                 highlightthickness=0, bd=0,
+                                 relief="flat", elementborderwidth=0)
                     elif isinstance(w, tk.Canvas):
-                        w.config(bg=t["canvas"])
-                    elif isinstance(w, (tk.Frame, tk.Label, tk.Checkbutton)):
+                        w.config(bg=t["canvas"], highlightthickness=0,
+                                 bd=0)
+                    elif isinstance(w, tk.Checkbutton):
+                        role = getattr(w, "_mn_role", None)
                         w.config(bg=t["bg"],
-                                 fg=t["muted"] if id(w) in muted
-                                 else t["fg"])
-                        if isinstance(w, tk.Checkbutton):
-                            w.config(activebackground=t["bg"],
-                                     activeforeground=t["fg"],
-                                     selectcolor=t["panel"])
+                                 fg=t[role] if role in t else t["fg"],
+                                 activebackground=t["bg"],
+                                 activeforeground=t["fg"],
+                                 selectcolor=t["panel"],
+                                 disabledforeground=t["disabled"],
+                                 highlightthickness=0, bd=0,
+                                 relief="flat")
                     elif isinstance(w, tk.Button):
                         w.config(bg=t["button"], fg=t["fg"],
                                  activebackground=t["button_active"],
-                                 activeforeground=t["fg"])
+                                 activeforeground=t["fg"],
+                                 disabledforeground=t["disabled"],
+                                 highlightthickness=0, bd=0,
+                                 relief="flat")
                     elif isinstance(w, tk.Scale):
                         w.config(bg=t["bg"], fg=t["fg"],
                                  troughcolor=t["button"],
                                  activebackground=t["wave"],
-                                 highlightthickness=0)
+                                 disabledforeground=t["disabled"],
+                                 highlightthickness=0, bd=0,
+                                 relief="flat", sliderrelief="flat")
+                    elif isinstance(w, (tk.Frame, tk.Label)):
+                        role = getattr(w, "_mn_role", None)
+                        if role not in t:
+                            role = "muted" if id(w) in muted else "fg"
+                        w.config(bg=t["bg"], fg=t[role],
+                                 highlightthickness=0, bd=0)
                 except Exception:
                     pass
-        # Status keeps its meaning: green while running, muted else.
-        try:
-            if self.running:
-                self.status.config(bg=t["bg"], fg=t["green"])
-            else:
-                self.status.config(bg=t["bg"], fg=t["muted"])
-        except Exception:
-            pass
-        # ttk widgets (mic dropdown + level meters)
+        # ttk widgets: mic dropdown (+popdown), meters, scrollbars.
         try:
             style = ttk.Style(self)
             style.theme_use("clam")
+            style.configure(".", background=t["bg"],
+                            foreground=t["fg"],
+                            fieldbackground=t["panel"],
+                            bordercolor=t["border"],
+                            lightcolor=t["border"],
+                            darkcolor=t["border"],
+                            troughcolor=t["button"],
+                            selectbackground=t["select_bg"],
+                            selectforeground=t["select_fg"],
+                            insertcolor=t["fg"])
+            style.configure("TFrame", background=t["bg"])
+            style.configure("TLabel", background=t["bg"],
+                            foreground=t["fg"])
+            style.configure("TButton", background=t["button"],
+                            foreground=t["fg"],
+                            bordercolor=t["border"],
+                            lightcolor=t["border"],
+                            darkcolor=t["border"],
+                            focuscolor=t["border"])
+            style.map("TButton",
+                      background=[("active", t["button_active"]),
+                                  ("pressed", t["button_active"]),
+                                  ("disabled", t["button"])],
+                      foreground=[("disabled", t["disabled"])])
+            style.configure("TCheckbutton", background=t["bg"],
+                            foreground=t["fg"],
+                            indicatorbackground=t["panel"],
+                            indicatorforeground=t["wave"],
+                            bordercolor=t["border"],
+                            focuscolor=t["border"])
+            style.map("TCheckbutton",
+                      background=[("active", t["bg"])],
+                      foreground=[("disabled", t["disabled"])],
+                      indicatorbackground=[("selected", t["panel"]),
+                                           ("disabled", t["button"])])
             style.configure("TCombobox", fieldbackground=t["panel"],
                             background=t["button"], foreground=t["fg"],
-                            arrowcolor=t["fg"])
+                            arrowcolor=t["fg"],
+                            bordercolor=t["border"],
+                            lightcolor=t["border"],
+                            darkcolor=t["border"],
+                            insertcolor=t["fg"],
+                            selectbackground=t["select_bg"],
+                            selectforeground=t["select_fg"])
             style.map("TCombobox",
-                      fieldbackground=[("readonly", t["panel"])],
-                      foreground=[("readonly", t["fg"])])
+                      fieldbackground=[("readonly", t["panel"]),
+                                       ("disabled", t["button"])],
+                      background=[("readonly", t["button"]),
+                                  ("active", t["button_active"]),
+                                  ("disabled", t["button"])],
+                      foreground=[("readonly", t["fg"]),
+                                  ("disabled", t["disabled"])],
+                      arrowcolor=[("disabled", t["disabled"])],
+                      selectbackground=[("readonly", t["select_bg"])],
+                      selectforeground=[("readonly", t["select_fg"])])
             style.configure("TProgressbar", background=t["wave"],
-                            troughcolor=t["button"], borderwidth=0)
+                            troughcolor=t["button"],
+                            bordercolor=t["border"],
+                            lightcolor=t["wave"], darkcolor=t["wave"],
+                            borderwidth=0)
+            style.configure("TScrollbar", background=t["button"],
+                            troughcolor=t["panel"],
+                            arrowcolor=t["fg"],
+                            bordercolor=t["border"],
+                            lightcolor=t["border"],
+                            darkcolor=t["border"])
+            style.map("TScrollbar",
+                      background=[("active", t["button_active"]),
+                                  ("pressed", t["button_active"]),
+                                  ("disabled", t["button"])],
+                      arrowcolor=[("disabled", t["disabled"])])
+            style.configure("Horizontal.TScale", background=t["bg"],
+                            troughcolor=t["button"],
+                            bordercolor=t["border"],
+                            lightcolor=t["border"],
+                            darkcolor=t["border"])
+            self._ttk_style = style
         except Exception:
             pass
 
@@ -1033,7 +1272,7 @@ class App(tk.Tk):
                  justify="center").pack(padx=14)
         row = tk.Frame(win)
         row.pack(pady=10)
-        self.donate_qr_label = tk.Label(win, text="")
+        self.donate_qr_label = tk.Label(win, text="", padx=10, pady=10)
         self._donate_img = None
 
         def show(kind):
@@ -1066,8 +1305,11 @@ class App(tk.Tk):
         crypto_btn.pack(side="left", padx=4)
         self.donate_mfs_btn, self.donate_crypto_btn = mfs_btn, crypto_btn
         self.donate_qr_label.pack(padx=14)
-        tk.Label(win, text=self.S("donate_note"), fg="gray",
-                 wraplength=340, justify="center").pack(padx=14, pady=8)
+        self._donate_note = tk.Label(
+            win, text=self.S("donate_note"),
+            wraplength=340, justify="center")
+        self._donate_note._mn_role = "muted"
+        self._donate_note.pack(padx=14, pady=8)
         tk.Button(win, text=self.S("sponsors"),
                   command=lambda: webbrowser.open(
                       DONATE["sponsors_url"])).pack(pady=2)
@@ -1081,7 +1323,7 @@ class App(tk.Tk):
     def _open_noise_test(self):
         """Record 5s from the selected mic, play raw vs cleaned."""
         if sd is None or process_recording is None:
-            messagebox.showinfo("MuteNoise", self.S("test_fail"))
+            self._show_message("MuteNoise", self.S("test_fail"))
             return
         if self._test_win is not None:
             try:
@@ -1098,8 +1340,9 @@ class App(tk.Tk):
                  font=("Segoe UI", 15, "bold")).pack(pady=(14, 4))
         tk.Label(win, text=self.S("test_hint"), wraplength=360,
                  justify="center").pack(padx=16, pady=4)
-        self._test_status = tk.Label(win, text="", fg="gray",
+        self._test_status = tk.Label(win, text="",
                                      wraplength=360, justify="center")
+        self._test_status._mn_role = "muted"
         self._test_status.pack(padx=16, pady=6)
         self._test_record_btn = tk.Button(
             win, text=self.S("test_record"),
@@ -1140,7 +1383,7 @@ class App(tk.Tk):
         try:
             (in_dev, _in_name), _out = self._selected()
         except Exception:
-            self._test_status.config(text=self.S("test_fail"), fg="red")
+            self._test_status.config(text=self.S("test_fail"), fg=self._fg(self._test_status, "red"))
             return
         self._test_recording = True
         self._test_record_btn.config(state="disabled")
@@ -1151,7 +1394,7 @@ class App(tk.Tk):
             self.after((5 - left) * 1000, lambda s=left:
                        self._test_status.config(
                            text=self.S("test_recording").format(s=s),
-                           fg="red"))
+                           fg=self._fg(self._test_status, "red")))
 
         def work():
             try:
@@ -1186,7 +1429,7 @@ class App(tk.Tk):
         self._test_before, self._test_after = before, after
         if self._test_win is None:
             return
-        self._test_status.config(text=self.S("test_done"), fg="green")
+        self._test_status.config(text=self.S("test_done"), fg=self._fg(self._test_status, "green"))
         self._test_record_btn.config(state="normal")
         self._test_before_btn.config(state="normal")
         self._test_after_btn.config(state="normal")
@@ -1195,7 +1438,7 @@ class App(tk.Tk):
         self._test_recording = False
         if self._test_win is None:
             return
-        self._test_status.config(text=self.S("test_fail"), fg="red")
+        self._test_status.config(text=self.S("test_fail"), fg=self._fg(self._test_status, "red"))
         self._test_record_btn.config(state="normal")
 
     def _play_test(self, audio):
@@ -1291,11 +1534,11 @@ class App(tk.Tk):
             self.in_box.current(pos)
         self._update_device_info()
         if not self.in_devs or not self.out_devs:
-            self.status.config(text=self.S("no_device"), fg="red")
+            self.status.config(text=self.S("no_device"), fg=self._fg(self.status, "red"))
         elif not any("cable input" in n.lower() for _, n in self.out_devs):
-            self.status.config(text=self.S("no_cable"), fg="red")
+            self.status.config(text=self.S("no_cable"), fg=self._fg(self.status, "red"))
         elif not self.running:
-            self.status.config(text=self.S("status_off"), fg="gray")
+            self.status.config(text=self.S("status_off"), fg=self._fg(self.status, "muted"))
 
     def _selected(self):
         in_pos = self.in_box.current()
@@ -1413,12 +1656,12 @@ class App(tk.Tk):
             self.win_startup_var.set(not enabled)
             self.status.config(
                 text=self.S("win_fail"),
-                fg="red")
+                fg=self._fg(self.status, "red"))
             return
         self._save()
         self.status.config(
             text=self.S("win_on") if enabled else self.S("win_off"),
-            fg="gray")
+            fg=self._fg(self.status, "muted"))
 
     def _turn_off_autostart(self):
         """Explicit Stop/Exit = OFF, including Windows boot autostart.
@@ -1475,8 +1718,8 @@ class App(tk.Tk):
             self._turn_off_autostart()
             self._save()
             self._set_running_ui(False)
-            self.status.config(text=self.S("status_stopped"), fg="gray")
-            self.vad_label.config(text=self.S("vad") + "-", fg="gray")
+            self.status.config(text=self.S("status_stopped"), fg=self._fg(self.status, "muted"))
+            self.vad_label.config(text=self.S("vad") + "-", fg=self._fg(self.vad_label, "muted"))
             return
         try:
             (in_dev, in_name), (out_dev, out_name) = self._selected()
@@ -1488,10 +1731,11 @@ class App(tk.Tk):
                 on_demand=bool(self.on_demand_var.get()))
         except Exception as e:
             if auto:
-                self.status.config(text=self.S("auto_fail"), fg="red")
+                self.status.config(text=self.S("auto_fail"), fg=self._fg(self.status, "red"))
             else:
-                messagebox.showerror("MuteNoise - Problem",
-                                     friendly_error(e, self.lang))
+                self._show_message("MuteNoise - Problem",
+                                   friendly_error(e, self.lang),
+                                   error=True)
             return
         self._autostart = True
         original = rename_virtual_mic()
@@ -1513,7 +1757,7 @@ class App(tk.Tk):
         self.status.config(
             text=self.S("status_waiting" if self._shown_waiting else
                         "status_running" if default_ok
-                        else "status_running_manual"), fg="green")
+                        else "status_running_manual"), fg=self._fg(self.status, "green"))
 
     def _engine_status(self, msg, ok=True):
         # Called from the watchdog thread. Tkinter is NOT thread-safe, so
@@ -1596,7 +1840,7 @@ class App(tk.Tk):
             while True:
                 msg, ok = self._status_q.get_nowait()
                 self.status.config(text=msg,
-                                   fg="green" if ok else "orange")
+                                   fg=self._fg(self.status, "green") if ok else "orange")
         except queue.Empty:
             pass
         self.in_meter["value"] = min(100, self.engine.in_level * 300)
@@ -1615,12 +1859,12 @@ class App(tk.Tk):
                                 "status_running"
                                 if getattr(self, "_default_ok", True)
                                 else "status_running_manual"),
-                    fg="green")
+                    fg=self._fg(self.status, "green"))
             vad = self.engine.vad
             self.vad_label.config(
                 text=self.S("vad") + (self.S("vad_yes") if vad > 0.5
                                       else self.S("vad_no")),
-                fg="green" if vad > 0.5 else "gray")
+                fg=self._fg(self.vad_label, "green") if vad > 0.5 else "gray")
         self._tick_id = self.after(100, self._tick)
 
     def _start_instance_server(self):
@@ -1867,12 +2111,30 @@ def _main():
         log_path = _write_error_log(exc)
         try:
             root = tk.Tk()
-            root.withdraw()
-            messagebox.showerror(
-                "MuteNoise",
-                "MuteNoise could not start. Please run setup.bat again."
-                + (f"\n\nError log: {log_path}" if log_path else ""))
-            root.destroy()
+            theme = "light"
+            try:
+                theme = load_settings().get("theme", "light")
+            except Exception:
+                pass
+            t = THEMES.get(theme, THEMES["light"])
+            root.title("MuteNoise")
+            root.geometry("400x220")
+            root.config(bg=t["bg"])
+            tk.Label(root, text="MuteNoise", bg=t["bg"], fg=t["fg"],
+                     font=("Segoe UI", 14, "bold")).pack(pady=(16, 6))
+            tk.Label(root, bg=t["bg"], fg=t["red"], wraplength=360,
+                     justify="center", text=(
+                         "MuteNoise could not start. Please run "
+                         "setup.bat again."
+                         + (f"\n\nError log: {log_path}"
+                            if log_path else ""))).pack(
+                                padx=16, fill="both", expand=True)
+            tk.Button(root, text="OK", width=14, relief="flat", bd=0,
+                      highlightthickness=0, bg="#c0392b", fg="white",
+                      activebackground="#96281b",
+                      activeforeground="white",
+                      command=root.destroy).pack(pady=14)
+            root.mainloop()
         except Exception:
             pass
         raise SystemExit(1)

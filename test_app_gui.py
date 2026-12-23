@@ -65,6 +65,15 @@ class FakeWidget:
     def winfo_children(self):
         return list(self.children)
 
+    def option_add(self, pattern, value):
+        self.kw.setdefault("_options", {})[pattern] = value
+
+    def winfo_id(self):
+        return 12345
+
+    def update_idletasks(self):
+        pass
+
     def winfo_width(self):
         return 412
 
@@ -175,9 +184,11 @@ def _install_mocks():
     messagebox = types.ModuleType("tkinter.messagebox")
     messagebox.errors = []
     messagebox.showerror = lambda t, m: messagebox.errors.append((t, m))
+    messagebox.showinfo = lambda t, m: messagebox.errors.append((t, m))
     ttk = types.ModuleType("tkinter.ttk")
     ttk.Combobox = FakeWidget
     ttk.Progressbar = FakeWidget
+    ttk.Scrollbar = FakeWidget
 
     class FakeStyle:
         def __init__(self, master=None):
@@ -546,11 +557,10 @@ def test_start_failure_shows_friendly_error():
         raise RuntimeError("Invalid sample rate [PaErrorCode -9997]")
 
     a.engine.start = boom
-    app_mod.messagebox.errors.clear()
     a._start_stop()
     assert not a.running
-    assert app_mod.messagebox.errors
-    assert "48000" in app_mod.messagebox.errors[-1][1]
+    assert a._message_win is not None  # themed dialog, not white native
+    assert "48000" in a._message_text
 
 
 def test_engine_status_from_thread_via_queue():
@@ -934,6 +944,71 @@ def test_update_download_failure_offers_retry():
         assert a._skip_btn.kw["state"] == "normal"
     finally:
         app_mod.download_update = old_dl
+
+
+def test_dark_mode_seamless_everywhere_no_white_patches():
+    a = _make_app(theme="dark")
+    dark = app_mod.THEMES["dark"]
+    # Open every dialog in dark mode
+    a._open_donate()
+    a._open_noise_test()
+    a._update_result({"version": "9.9.9", "notes": "x",
+                      "download_url": "https://x.test/s.exe"},
+                     manual=True, ok=True)
+    a._show_message("MuteNoise", "hello", error=True)
+    roots = [a, a.donate_win, a._test_win, a._update_dialog,
+             a._message_win]
+    assert all(r is not None for r in roots)
+    for root in roots:
+        assert root.kw["bg"] == dark["bg"], root.kw
+        for w in a._all_widgets(root):
+            for key in ("bg", "fg", "activebackground",
+                        "activeforeground", "troughcolor",
+                        "selectcolor", "insertbackground",
+                        "selectbackground", "disabledforeground"):
+                val = w.kw.get(key)
+                # White text only on coloured accent buttons is fine;
+                # white/gray/red/green surfaces or text elsewhere not.
+                if val == "white" and key in ("fg", "activeforeground") \
+                        and w.kw.get("bg") not in (None, dark["bg"],
+                                                   dark["panel"],
+                                                   dark["button"]):
+                    continue
+                assert val not in ("white", "#ffffff", "#fff", "gray",
+                                   "red", "green", "orange",
+                                   "SystemButtonFace",
+                                   "SystemWindow"), (key, val, w.kw)
+    # Dropdown popdown + ttk styles follow dark
+    opts = a.kw["_options"]
+    assert opts["*TCombobox*Listbox.background"] == dark["panel"]
+    assert opts["*TCombobox*Listbox.foreground"] == dark["fg"]
+    assert opts["*background"] == dark["bg"]
+    style = a._ttk_style.configured
+    assert style["TCombobox"]["fieldbackground"] == dark["panel"]
+    assert style["TCombobox"]["foreground"] == dark["fg"]
+    assert style["TProgressbar"]["troughcolor"] == dark["button"]
+    assert style["TScrollbar"]["troughcolor"] == dark["panel"]
+    assert style["."]["background"] == dark["bg"]
+    # Scrollbar + notes text in update dialog themed
+    bars = [w for w in a._all_widgets(a._update_dialog)
+            if type(w).__name__ == "Scrollbar"]
+    assert bars and bars[0].kw["troughcolor"] == dark["panel"]
+    assert a._update_notes.kw["bg"] == dark["panel"]
+    assert a._update_notes.kw["insertbackground"] == dark["fg"]
+    # Accent record button keeps red (not overwritten by theme walk)
+    assert a._test_record_btn.kw["bg"] == "#c0392b"
+    assert a._test_record_btn.kw["relief"] == "flat"
+    # Semantic status colour survives toggling both ways
+    a.status.config(text="err", fg=a._fg(a.status, "red"))
+    assert a.status.kw["fg"] == dark["red"]
+    a._toggle_theme()
+    assert a.status.kw["fg"] == app_mod.THEMES["light"]["red"]
+    assert a.kw["_options"]["*TCombobox*Listbox.background"] == \
+        app_mod.THEMES["light"]["panel"]
+    a._toggle_theme()
+    assert a.status.kw["fg"] == dark["red"]
+    assert a.donate_win.kw["bg"] == dark["bg"]
+    assert a._message_win.kw["bg"] == dark["bg"]
 
 
 if __name__ == "__main__":

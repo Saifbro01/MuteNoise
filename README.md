@@ -72,7 +72,7 @@ python demo_offline.py your-recording.mp3
 
 ## Dark mode & animation / ডার্ক মোড ও অ্যানিমেশন
 
-Tap **🌙 Dark** (bottom row) for dark mode; your choice is remembered.
+Tap **🌙 Dark** (bottom row) for dark mode; your choice is remembered. Dark/light applies seamlessly to the whole app — mic dropdown, scrollbars, meters, slider, checkboxes, Donate, Noise test, update and message dialogs, and the Windows title bar.
 The header shows a live sound-wave animation that dances with your
 clean voice while running.
 
