@@ -74,3 +74,16 @@ def test_gate_brief_probe_failure_while_idle_keeps_mic_off():
 def test_probe_returns_none_off_windows():
     if sys.platform != "win32":
         assert virtual_mic_in_use() is None
+
+
+if __name__ == "__main__":
+    import traceback
+    fns = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    failed = 0
+    for name, fn in fns:
+        try:
+            fn(); print("PASS", name)
+        except Exception:
+            failed += 1; print("FAIL", name); traceback.print_exc()
+    print(f"{len(fns)-failed}/{len(fns)} demand tests passed.")
+    raise SystemExit(1 if failed else 0)

@@ -57,8 +57,8 @@ python demo_offline.py your-recording.mp3
   and begins cleaning your mic automatically — no window shown.
   Tray icon menu: **Open / Start / Stop / Exit**. Closing the window
   (X) also minimizes to tray and keeps it running in the background
-- 🇧🇩 Bangla / English language toggle (bottom of the window,
-  remembered; Bangla by default)
+- 🇧🇩 English / Bangla language toggle (bottom of the window,
+  remembered; **English by default**, switch to Bangla anytime)
 - ❤️ Donate button: Bangladesh via Bangla QR (bKash/Nagad/MFS),
   worldwide via Binance crypto QR — manual verification only
 - 🔒 Your voice never leaves your PC (only an update check touches the internet)
@@ -83,8 +83,19 @@ published, a dialog pops up in the app showing **what's new**, with
 **Skip** (never nagged again for that version) and **Update now**.
 Update downloads inside the app with a progress bar, installs
 silently and reopens MuteNoise — you never have to visit GitHub.
-Your settings are kept. You can also press **Check for updates**
-anytime. Maintainers: see [RELEASING.md](RELEASING.md); write the
+Your settings are kept. The download is verified before it runs
+(exact file size, and the SHA-256 digest GitHub reports for the
+release), and only the official `MuteNoise-Setup.exe` from the
+GitHub release is ever downloaded. You can also press **Check for
+updates** anytime.
+
+> ⚠️ **Portable `MuteNoise.exe` users:** the in-app update always
+> downloads and runs the **installer** (`MuteNoise-Setup.exe`) — it
+> does not replace your portable file in place. After updating,
+> MuteNoise is installed normally (Start Menu entry, uninstaller);
+> delete the old portable `MuteNoise.exe` yourself so you do not
+> keep launching the old version by mistake. Settings in
+> `%APPDATA%\MuteNoise\` are kept either way. Maintainers: see [RELEASING.md](RELEASING.md); write the
 release notes in the GitHub Release body — that text is what users
 see in the dialog.
 
@@ -93,10 +104,13 @@ see in the dialog.
 ### Option A: MuteNoise-Setup.exe — installer, no Python needed (easiest)
 Download **`MuteNoise-Setup.exe`** from the
 [latest GitHub Release](https://github.com/Saifbro01/MuteNoise/releases)
-and run it. It installs MuteNoise properly: **Desktop icon (logo
-shoho), Start Menu entry, optional Windows auto-start (background
-tray), and an uninstaller** — no Python install needed. A portable
-single-file **`MuteNoise.exe`** is also attached if you prefer.
+and run it (64-bit Windows 10 or 11). It installs MuteNoise
+properly: **Start Menu entry and an uninstaller**, plus a Desktop
+icon and Windows auto-start (background tray) if you tick those
+boxes in the installer — they are unticked by default, and updates
+never re-add an icon/auto-start you removed. No Python install
+needed. A portable single-file **`MuteNoise.exe`** is also attached
+if you prefer (see the portable update warning above).
 You only need **VB-CABLE** (free virtual mic driver): the installer
 checks for it and offers the official download page if missing
 (https://vb-audio.com/Cable/ — extract, right-click
@@ -178,6 +192,13 @@ a driver.
   right-click kore **Exit** dao, tarpor delete koro. The installer
   and uninstaller also stop a running MuteNoise automatically and
   remove the Windows auto-start entry.
+- **Uninstall / completely remove:** uninstalling removes the app
+  and the auto-start entry, but deliberately keeps your settings
+  in `%APPDATA%\MuteNoise\` so a reinstall/update remembers your
+  mic. For a completely clean removal, delete that folder (and
+  `%TEMP%\MuteNoise-update\`, where downloaded updates are kept)
+  by hand after uninstalling. VB-CABLE is a separate driver —
+  uninstall it separately from Windows Settings if you want it gone.
 - **SmartScreen warning:** see Option A above — **More info →
   Run anyway** (unsigned free app; signing certificate is a future,
   paid step).

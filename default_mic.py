@@ -19,6 +19,7 @@ Note: an app that has its own explicit mic selection (not "Default")
 keeps that selection; Windows cannot override per-app choices.
 """
 import sys
+import threading
 
 VIRTUAL_MIC_NAME = "Mute Noise Microphone"
 ROLES = (0, 1, 2)  # eConsole, eMultimedia, eCommunications
@@ -135,12 +136,42 @@ def _guid(text):
     return guid
 
 
+_com_local = threading.local()
+
+
+def _ensure_com(ole32=None):
+    """CoInitializeEx exactly once per thread.
+
+    The demand probe polls from the watchdog thread every ~500ms;
+    initialising COM on every poll leaked an init count each time
+    (never balanced by CoUninitialize) and could flip the thread's
+    apartment model. Once per thread is the correct contract; we
+    deliberately never CoUninitialize because the watchdog/GUI
+    threads use COM for the life of the process."""
+    if getattr(_com_local, "initialised", False):
+        return True
+    if ole32 is None:
+        try:
+            import ctypes
+            ole32 = ctypes.windll.ole32
+        except Exception:
+            return False
+    try:
+        # S_OK / S_FALSE (already initialised) are both fine;
+        # RPC_E_CHANGED_MODE means the thread is already in a
+        # different apartment - COM is usable either way.
+        ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    except Exception:
+        return False
+    _com_local.initialised = True
+    return True
+
+
 def _com_create(clsid, iid):
     """CoCreateInstance -> interface pointer (c_void_p) or None."""
     import ctypes
     ole32 = ctypes.windll.ole32
-    # S_OK / S_FALSE (already initialised) are both fine.
-    ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    _ensure_com(ole32)
     ptr = ctypes.c_void_p()
     hr = ole32.CoCreateInstance(
         ctypes.byref(_guid(clsid)), None, 0x17,  # CLSCTX_ALL
@@ -150,12 +181,22 @@ def _com_create(clsid, iid):
     return ptr
 
 
+_proto_cache = {}
+
+
 def _call(ptr, index, argtypes, *args):
-    """Call vtable method `index` on a COM interface pointer."""
+    """Call vtable method `index` on a COM interface pointer.
+    WINFUNCTYPE prototypes are cached: the demand poll calls this
+    in a loop and rebuilding ctypes prototypes each time is waste."""
     import ctypes
     vtbl = ctypes.cast(
         ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-    proto = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)
+    key = tuple(argtypes)
+    proto = _proto_cache.get(key)
+    if proto is None:
+        proto = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p,
+                                   *argtypes)
+        _proto_cache[key] = proto
     return proto(vtbl[index])(ptr, *args)
 
 

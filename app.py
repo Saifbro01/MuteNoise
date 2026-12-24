@@ -47,7 +47,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.8.0"
+    APP_VERSION = "1.9.0"
     check_update_status = download_update = launch_installer = None
 
 try:
@@ -135,6 +135,16 @@ STRINGS = {
         "test_play_before": "▶ আগেরটা (আসল মাইক)",
         "test_play_after": "▶ পরিষ্কারটা (MuteNoise)",
         "test_fail": "রেকর্ড হলো না। মাইক কানেক্ট আছে কিনা দেখে আবার চেষ্টা করো।",
+        "status_starting": "চালু হচ্ছে…",
+        "bypass_on": "বাইপাস চালু — নয়েজ কমানো বন্ধ, আসল ভয়েস যাবে।",
+        "bypass_off": "বাইপাস বন্ধ — নয়েজ কমানো চালু।",
+        "save_fail": "সেটিংস সেভ হলো না। ডিস্কে জায়গা/অনুমতি চেক করো।",
+        "tray_open": "MuteNoise খোলো", "tray_exit": "বের হও",
+        "cancel": "বাতিল করো",
+        "update_cancelled": "আপডেট ডাউনলোড বাতিল হয়েছে।",
+        "test_stop_playback": "■ থামাও",
+        "problem_title": "MuteNoise - সমস্যা",
+        "no_sounddevice": "sounddevice লাইব্রেরি নেই। setup.bat চালাও।",
     },
     "en": {
         "subtitle": "Remove mic noise, send clean voice",
@@ -197,6 +207,16 @@ STRINGS = {
         "test_play_before": "▶ Before (raw mic)",
         "test_play_after": "▶ After (MuteNoise)",
         "test_fail": "Recording failed. Check your mic is connected and try again.",
+        "status_starting": "Starting…",
+        "bypass_on": "Bypass on - suppression off, raw voice passes through.",
+        "bypass_off": "Bypass off - suppression on.",
+        "save_fail": "Could not save settings. Check disk space/permissions.",
+        "tray_open": "Open MuteNoise", "tray_exit": "Exit",
+        "cancel": "Cancel",
+        "update_cancelled": "Update download cancelled.",
+        "test_stop_playback": "■ Stop playback",
+        "problem_title": "MuteNoise - Problem",
+        "no_sounddevice": "Missing sounddevice library - run setup.bat.",
     },
 }
 
@@ -307,70 +327,167 @@ def list_devices(kind):
 
 
 def friendly_error(e, lang="en"):
+    """User-facing error in ONLY the selected language."""
     msg = str(e)
     low = msg.lower()
+    bn = lang == "bn"
     if "winerror 193" in low or "not a valid win32" in low or \
-            "64-bit" in low and "rnnoise" in low:
-        return ("Python 32-bit, kintu rnnoise.dll 64-bit - tai cholche na.\n"
-                "python.org theke 64-bit Python install kore setup.bat "
-                "abar chalao.\n\nPython is 32-bit but rnnoise.dll is "
-                "64-bit. Install 64-bit Python and run setup.bat again.")
+            ("64-bit" in low and "rnnoise" in low):
+        return ("Python 32-bit, কিন্তু rnnoise.dll 64-bit — তাই চলছে না।\n"
+                "python.org থেকে 64-bit Python ইনস্টল করে setup.bat আবার চালাও。"
+                if bn else
+                "Python is 32-bit but rnnoise.dll is 64-bit.\n"
+                "Install 64-bit Python from python.org and run setup.bat again.")
     if "rnnoise" in low and ("not found" in low or "paoa jay nai" in low
                              or "load hoilo na" in low):
-        return ("rnnoise.dll paoa jay nai / load hocche na.\n"
-                "setup.bat chalao, tarpor abar try koro.\n\n"
-                "rnnoise.dll not found or failed to load. Run setup.bat, "
-                "then try again.")
+        return ("rnnoise.dll পাওয়া যায়নি / লোড হচ্ছে না।\n"
+                "setup.bat চালাও, তারপর আবার চেষ্টা করো।" if bn else
+                "rnnoise.dll not found or failed to load.\n"
+                "Run setup.bat, then try again.")
     if "invalid device" in low or "device unavailable" in low or "-9996" in low:
-        return ("Mic ba output device paoa jacche na. Airbuds connect ache kina "
-                "check koro, Refresh chap dao, abar select koro.\n\n"
+        return ("মাইক বা আউটপুট ডিভাইস পাওয়া যাচ্ছে না। মাইক কানেক্ট আছে কিনা "
+                "দেখো, হালনাগাদ চাপ দাও, আবার বেছে নাও।" if bn else
                 "Device unavailable. Check the mic is connected, press "
                 "Refresh and select again.")
     if "invalid sample rate" in low or "-9997" in low:
-        return ("Device-er sample rate support hocche na. Windows Sound "
-                "settings-e mic format 48000 Hz ba 44100 Hz kore dao.\n\n"
+        return ("ডিভাইসের স্যাম্পল রেট সাপোর্ট হচ্ছে না। Windows Sound "
+                "সেটিংসে মাইকের ফরম্যাট 48000 Hz বা 44100 Hz করে দাও।"
+                if bn else
                 "Unsupported sample rate. Set the mic format to 48000 Hz "
                 "or 44100 Hz in Windows Sound settings.")
     if "cable" in low:
-        return ("VB-CABLE paoa jacche na. setup.bat chaliye VB-CABLE install "
-                "koro, PC restart dao.\n\nVB-CABLE not found. Run setup.bat, "
-                "install VB-CABLE and restart the PC.")
+        return ("VB-CABLE পাওয়া যাচ্ছে না। setup.bat চালিয়ে VB-CABLE ইনস্টল "
+                "করো, পিসি রিস্টার্ট দাও।" if bn else
+                "VB-CABLE not found. Run setup.bat, install VB-CABLE and "
+                "restart the PC.")
     if "portaudio" in low or "no default" in low:
-        return ("Windows audio device paoa jacche na. Mic/headphone connect "
-                "kore Refresh chap dao.\n\nNo audio device found. Connect "
-                "a mic/headphone and press Refresh.")
-    if lang == "bn":
+        return ("Windows অডিও ডিভাইস পাওয়া যাচ্ছে না। মাইক/হেডফোন কানেক্ট "
+                "করে হালনাগাদ চাপ দাও।" if bn else
+                "No audio device found. Connect a mic/headphone and press "
+                "Refresh.")
+    if bn:
         return (f"সমস্যা হয়েছে:\n{msg}\n\n"
                 "মাইক্রোফোন আবার বেছে নাও, তারপর আবার চেষ্টা করো।")
     return (f"Something went wrong:\n{msg}\n\n"
             "Select your microphone again, then try again.")
 
 
+# ------------------------------------------------------------ settings/DPI
+DEFAULT_SETTINGS = {
+    "input_device_name": "", "output_device_name": "CABLE Input",
+    "strength": 75, "bypass": False, "autostart": False,
+    "windows_startup": False, "startup_auto_enabled": False,
+    "minimize_to_tray": True, "mic_on_demand": True,
+    "language": "en", "theme": "light", "virtual_mic_original": "",
+    "previous_default_mic_ids": {}, "skipped_update_version": "",
+    "settings_version": 3,
+}
+
+
+def merge_settings(saved):
+    """Defaults merged under whatever load_settings returned.
+
+    A partial/corrupt/hand-edited settings dict (missing keys, wrong
+    types, not a dict at all) must never crash startup: every key the
+    GUI touches is guaranteed present with a safe type afterwards.
+    Unknown keys are kept (in memory) so newer fields survive."""
+    data = dict(DEFAULT_SETTINGS)
+    data["previous_default_mic_ids"] = {}
+    if isinstance(saved, dict):
+        data.update(saved)
+    for key in ("input_device_name", "output_device_name",
+                "virtual_mic_original", "skipped_update_version"):
+        if not isinstance(data.get(key), str):
+            data[key] = DEFAULT_SETTINGS[key]
+    try:
+        data["strength"] = max(0, min(100, int(float(data["strength"]))))
+    except Exception:
+        data["strength"] = DEFAULT_SETTINGS["strength"]
+    for key in ("bypass", "autostart", "windows_startup",
+                "startup_auto_enabled", "minimize_to_tray",
+                "mic_on_demand"):
+        if not isinstance(data.get(key), bool):
+            data[key] = DEFAULT_SETTINGS[key]
+    if data.get("language") not in STRINGS:
+        data["language"] = "en"
+    if data.get("theme") not in THEMES:
+        data["theme"] = "light"
+    if not isinstance(data.get("windows_startup_opt_out"), bool):
+        data["windows_startup_opt_out"] = bool(
+            data["startup_auto_enabled"] and not data["windows_startup"])
+    prev = data.get("previous_default_mic_ids")
+    data["previous_default_mic_ids"] = (
+        {str(k): v for k, v in prev.items() if isinstance(v, str) and v}
+        if isinstance(prev, dict) else {})
+    return data
+
+
+def enable_dpi_awareness():
+    """Per-monitor DPI awareness on Windows, before any window exists,
+    so text is sharp (not bitmap-stretched) at 125%/150% scaling.
+    Best-effort: older Windows / non-Windows just skips."""
+    try:
+        import ctypes
+        try:
+            # PROCESS_PER_MONITOR_DPI_AWARE = 2 (Win 8.1+)
+            if ctypes.windll.shcore.SetProcessDpiAwareness(2) == 0:
+                return True
+        except Exception:
+            pass
+        return bool(ctypes.windll.user32.SetProcessDPIAware())
+    except Exception:
+        return False
+
+
 class App(tk.Tk):
     def __init__(self, background=False):
+        enable_dpi_awareness()  # before the window exists (Windows)
         super().__init__()
         self.title("MuteNoise - Mic Noise Suppression")
         self._window_icon = None
         self._set_window_icon()
-        self.geometry("440x530")
-        self.minsize(420, 510)
         self._status_q = queue.Queue()
         self._cmd_q = queue.Queue()
+        self._test_q = queue.Queue()
         self._background = background
         self.tray_icon = None
         self._tick_id = None
+        self._anim_id = None
+        self._scheduled_ids = set()      # every pending after() id, tracked
         self._closed = False
         self._message_win = None
+        self._message_exc = None
         self.donate_win = None
+        self._donate_kind = "mfs_qr"
+        self._status_state = None    # (key|None, fmt, role, raw_text)
+        self._start_busy = False
+        self._mic_debounce_id = None
+        self._update_checking = False
+        self._update_check_manual = False
+        self._update_cancelled = False
+        self._update_generation = 0
+        self._banner_shown = False
+        self._save_warned = False
+        self._test_generation = 0
+        self._test_processing = False
+        self._test_playing = None    # None | "before" | "after"
+        self._test_play_token = 0
+        self._test_status_state = None
+        self._update_status_state = None
+        self._wave_items = None
+        self._win_w, self._win_h = 440, 530
+        self._resize_window(440, 530)
+        self.minsize(*self._clamp_size(420, 510))
         # Theme first, before any widget exists: no white flash and
         # even the missing-library screen follows dark/light.
         try:
-            self.settings = load_settings()
+            self.settings = merge_settings(load_settings())
         except Exception:
-            self.settings = {}
-        self.theme = self.settings.get("theme", "light")
-        if self.theme not in THEMES:
-            self.theme = "light"
+            self.settings = merge_settings(None)
+        self.theme = self.settings["theme"]
+        # Only a mic the user explicitly selected (or started with) is
+        # persisted; auto-detected combobox values are not.
+        self._explicit_mic_name = self.settings["input_device_name"]
         self._apply_option_defaults()
         try:
             self.config(bg=THEMES[self.theme]["bg"])
@@ -457,9 +574,14 @@ class App(tk.Tk):
         scale = tk.Scale(self, from_=0, to=100, orient="horizontal",
                          variable=self.strength_var,
                          command=lambda _v: self._apply(save=False))
+        self.strength_scale = scale
         scale.pack(fill="x", **pad)
         # Save once when the slider is released, not on every tick.
         scale.bind("<ButtonRelease-1>", lambda _e: self._save())
+        # Keyboard adjustment (arrows/Home/End/PageUp/PageDown) has no
+        # button-release: apply + save on key release / focus out too.
+        scale.bind("<KeyRelease>", lambda _e: self._apply(save=True))
+        scale.bind("<FocusOut>", lambda _e: self._save())
         self.hint_label = tk.Label(self, text="")
         self.hint_label.pack(anchor="w", **pad)
         self.simple_meter = ttk.Progressbar(self, maximum=100)
@@ -505,7 +627,7 @@ class App(tk.Tk):
         self.bypass_cb = tk.Checkbutton(
             adv, text="",
             variable=self.bypass_var,
-            command=lambda: self._apply(save=True))
+            command=self._on_bypass_toggle)
         self.bypass_cb.pack(anchor="w", **pad)
 
         self.win_startup_var = tk.BooleanVar(
@@ -547,16 +669,15 @@ class App(tk.Tk):
         self._apply_language()
         self._apply_theme()
         self._refresh()
-        self._anim_id = self.after(60, self._animate)
+        self._anim_id = self._schedule(60, self._animate)
         if sd is None:
-            self.status.config(
-                text="sounddevice library nai. setup.bat chalao. / "
-                     "Missing library - run setup.bat.", fg=self._fg(self.status, "red"))
+            self._set_status("no_sounddevice", role="red")
             self.start_btn.config(state="disabled")
-        if self.win_startup_var.get():
+        if self.win_startup_var.get() and not self.settings.get(
+                "windows_startup_opt_out"):
             self._set_windows_startup(True)  # path bodle gele fix hoye jabe
         self._start_tray()
-        self._tick_id = self.after(100, self._tick)
+        self._tick_id = self._schedule(100, self._tick)
         self.protocol("WM_DELETE_WINDOW", self._close)
         if self._background and self._autostart:
             # Windows boot after Start: hidden in tray, engine on.
@@ -564,26 +685,119 @@ class App(tk.Tk):
             # launch must NOT turn it back on.
             if self.tray_icon is not None:
                 self.withdraw()
+            else:
+                try:
+                    self.iconify()  # tray fallback: taskbar only
+                except Exception:
+                    pass
         if self._autostart and sd is not None:
-            self.status.config(text=self.S("status_auto"), fg=self._fg(self.status, "muted"))
-            self.after(300, self._auto_start)
+            self._set_status("status_auto", role="muted")
+            self._schedule(300, self._auto_start)
         # Silent update check against GitHub Releases (background
         # thread; offline failure shows nothing).
-        self.after(1500, lambda: self._check_update(manual=False))
+        self._schedule(1500, lambda: self._check_update(manual=False))
+
+    # ------------------------------------------------------------ helpers
+    def _schedule(self, ms, cb):
+        """Tracked after(): every pending id is remembered so exit /
+        shutdown can cancel them all (no callbacks into a dead window,
+        no leaked countdown/debounce timers)."""
+        holder = {}
+
+        def run():
+            self._scheduled_ids.discard(holder.get("id"))
+            if not self._closed:
+                cb()
+        run.__name__ = getattr(cb, "__name__", "after_cb")
+        aid = self.after(ms, run)
+        holder["id"] = aid
+        self._scheduled_ids.add(aid)
+        return aid
+
+    def _cancel_scheduled(self, aid):
+        if aid is None:
+            return
+        self._scheduled_ids.discard(aid)
+        try:
+            self.after_cancel(aid)
+        except Exception:
+            pass
+
+    def _cancel_all_scheduled(self):
+        for aid in list(getattr(self, "_scheduled_ids", ())):
+            self._cancel_scheduled(aid)
+        self._anim_id = self._tick_id = None
+        self._mic_debounce_id = None
+
+    def _set_status(self, key=None, role="muted", text=None, **fmt):
+        """Set main status by string key (retranslatable on language
+        toggle) or raw text (engine messages). Role is semantic so
+        theme toggles recolour it correctly."""
+        if key is not None:
+            text = self.S(key).format(**fmt) if fmt else self.S(key)
+            self._status_state = (key, fmt, role, None)
+        else:
+            self._status_state = (None, {}, role, text)
+        try:
+            self.status.config(text=text, fg=self._fg(self.status, role))
+        except Exception:
+            pass
+
+    def _screen_size(self):
+        try:
+            return (int(self.winfo_screenwidth()),
+                    int(self.winfo_screenheight()))
+        except Exception:
+            return (1920, 1080)
+
+    def _clamp_size(self, w, h):
+        """Never taller/wider than the screen (small laptop / scaled
+        display): leave room for the taskbar/title bar."""
+        sw, sh = self._screen_size()
+        return (max(320, min(int(w), sw - 24)),
+                max(300, min(int(h), sh - 72)))
+
+    def _resize_window(self, w, h, win=None):
+        w, h = self._clamp_size(w, h)
+        target = win if win is not None else self
+        try:
+            target.geometry(f"{w}x{h}")
+        except Exception:
+            pass
+        if win is None:
+            self._win_w, self._win_h = w, h
+        return w, h
+
+    def _window_hidden(self):
+        try:
+            return not self.winfo_viewable()
+        except Exception:
+            return False
 
     # ------------------------------------------------------------ updates
     def _check_update(self, manual=False):
         if check_update_status is None:
             if manual:
-                self._show_message("MuteNoise", self.S("update_fail"))
+                self._show_message("MuteNoise", self.S("update_fail"),
+                               text_key="update_fail")
             return
+        if self._update_checking:
+            # In-flight guard: one check at a time. A manual click
+            # during the silent startup check upgrades that check so
+            # its result is still shown to the user.
+            if manual:
+                self._update_check_manual = True
+            return
+        self._update_checking = True
+        self._update_check_manual = bool(manual)
 
         def work():
-            info, ok = check_update_status()
+            # Worker thread: queue only, never after()/widgets.
             try:
-                self.after(0, lambda: self._update_result(info, manual, ok))
+                info, ok = check_update_status()
             except Exception:
-                pass
+                info, ok = None, False
+            self._update_q.put(("check", info, ok))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -594,8 +808,13 @@ class App(tk.Tk):
             self._update_info = info
             self.update_btn.config(
                 text=self.S("update_available").format(v=info["version"]))
-            self.update_btn.pack(pady=(6, 0), padx=14, fill="x",
-                                 after=self.version_label)
+            if not self._banner_shown:
+                self._banner_shown = True
+                self.update_btn.pack(pady=(6, 0), padx=14, fill="x",
+                                     after=self.version_label)
+                # Grow the window for the banner instead of squeezing
+                # the controls below it (clamped to screen height).
+                self._resize_window(self._win_w, self._win_h + 48)
             skipped = str(self.settings.get(
                 "skipped_update_version") or "")
             # Startup: pop the Skip/Update dialog unless this exact
@@ -612,15 +831,19 @@ class App(tk.Tk):
                 self.S("up_to_date").format(v=APP_VERSION) if ok
                 else self.S("update_fail"))
 
-    def _window_hidden(self):
-        try:
-            return not self.winfo_viewable()
-        except Exception:
-            return False
-
     def _open_update(self):
         # Banner click: in-app dialog, never the GitHub website.
         self._show_update_dialog()
+
+    def _set_update_status(self, key, role="muted", **fmt):
+        self._update_status_state = (key, fmt, role)
+        if getattr(self, "_update_dialog", None) is not None:
+            try:
+                self._update_status.config(
+                    text=self.S(key).format(**fmt) if fmt else self.S(key),
+                    fg=self._fg(self._update_status, role))
+            except Exception:
+                pass
 
     def _show_update_dialog(self):
         info = self._update_info
@@ -637,22 +860,30 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         self._update_dialog = win
         win.title(self.S("update_title"))
-        win.geometry("400x430")
-        win.minsize(360, 380)
+        self._resize_window(400, 430, win=win)
+        win.minsize(*self._clamp_size(360, 380))
         try:
             win.transient(self)
         except Exception:
             pass
         win.config(bg=t["bg"])
+        # X = Skip when idle, Cancel+close while downloading.
         win.protocol("WM_DELETE_WINDOW", self._skip_update)
-        tk.Label(win, text="\u2b06 " + self.S("update_heading").format(
-            v=info["version"]), font=("Segoe UI", 15, "bold"),
-            bg=t["bg"], fg=t["fg"]).pack(pady=(16, 2), padx=16)
-        tk.Label(win, text=self.S("update_current").format(
-            v=APP_VERSION), bg=t["bg"], fg=t["muted"]).pack(padx=16)
-        tk.Label(win, text=self.S("whats_new"), font=(
-            "Segoe UI", 10, "bold"), bg=t["bg"], fg=t["fg"],
-            anchor="w").pack(fill="x", padx=16, pady=(14, 4))
+        self._update_heading = tk.Label(
+            win, text="\u2b06 " + self.S("update_heading").format(
+                v=info["version"]), font=("Segoe UI", 15, "bold"),
+            bg=t["bg"], fg=t["fg"])
+        self._update_heading.pack(pady=(16, 2), padx=16)
+        self._update_current = tk.Label(
+            win, text=self.S("update_current").format(v=APP_VERSION),
+            bg=t["bg"], fg=t["muted"])
+        self._update_current._mn_role = "muted"
+        self._update_current.pack(padx=16)
+        self._update_whats = tk.Label(
+            win, text=self.S("whats_new"),
+            font=("Segoe UI", 10, "bold"), bg=t["bg"], fg=t["fg"],
+            anchor="w")
+        self._update_whats.pack(fill="x", padx=16, pady=(14, 4))
         notes_frame = tk.Frame(win, bg=t["bg"])
         notes_frame.pack(fill="both", expand=True, padx=16)
         notes = tk.Text(notes_frame, wrap="word", height=9,
@@ -673,11 +904,13 @@ class App(tk.Tk):
         self._update_status = tk.Label(
             win, text="", bg=t["bg"], fg=t["muted"], wraplength=360,
             justify="center")
+        self._update_status._mn_role = "muted"
         self._update_status.pack(padx=16, pady=(8, 0))
         btns = tk.Frame(win, bg=t["bg"])
         btns.pack(fill="x", padx=16, pady=14)
         self._skip_btn = tk.Button(
-            btns, text=self.S("skip_update"), width=12,
+            btns, text=self.S("cancel" if self._update_downloading
+                             else "skip_update"), width=12,
             bg=t["button"], fg=t["fg"],
             activebackground=t["button_active"],
             activeforeground=t["fg"], command=self._skip_update)
@@ -689,6 +922,10 @@ class App(tk.Tk):
             command=self._start_update_download)
         self._update_now_btn.pack(side="right", expand=True,
                                   fill="x", padx=(10, 0))
+        if self._update_status_state:
+            self._set_update_status(*self._update_status_state[:1],
+                                    role=self._update_status_state[2],
+                                    **self._update_status_state[1])
         self._apply_theme()
         try:
             win.lift()
@@ -704,92 +941,129 @@ class App(tk.Tk):
             except Exception:
                 pass
 
+    def _cancel_update_download(self):
+        """Cancel an in-flight download and close the dialog. The
+        progress callback raises on its next chunk, so updater.py
+        removes the .part file; a late done/error for this generation
+        is ignored. Skip is NOT remembered - banner stays."""
+        self._update_cancelled = True
+        self._update_generation += 1
+        self._update_downloading = False
+        self._set_update_status("update_cancelled", role="orange")
+        self._close_update_dialog()
+
     def _skip_update(self):
         if self._update_downloading:
-            return  # let the download finish; no half-state
+            self._cancel_update_download()
+            return
         if self._update_info:
             # Remember: never nag again for this version (a newer
             # one will still pop up; manual check still shows it).
             self.settings["skipped_update_version"] = \
                 self._update_info["version"]
             self._save()
-            self.update_btn.pack_forget()
+            if self._banner_shown:
+                self._banner_shown = False
+                self.update_btn.pack_forget()
+                self._resize_window(self._win_w, self._win_h - 48)
         self._close_update_dialog()
 
     def _start_update_download(self):
         if self._update_downloading or not self._update_info:
             return
         if download_update is None or launch_installer is None:
-            self._update_status.config(
-                text=self.S("update_download_fail"), fg=self._fg(self._update_status, "red"))
+            self._set_update_status("update_download_fail", role="red")
             return
         self._update_downloading = True
-        self._skip_btn.config(state="disabled")
+        self._update_cancelled = False
+        self._update_generation += 1
+        gen = self._update_generation
+        # Skip becomes an enabled Cancel while downloading.
+        self._skip_btn.config(state="normal", text=self.S("cancel"))
         self._update_now_btn.config(state="disabled")
         self._update_progress.pack(fill="x", padx=16, pady=(10, 0),
                                    before=self._update_status)
         self._update_progress["value"] = 0
-        self._update_status.config(
-            text=self.S("update_downloading").format(pct=0))
+        self._set_update_status("update_downloading", pct=0)
         info = dict(self._update_info)
 
+        def progress(done, total):
+            if self._update_cancelled or gen != self._update_generation:
+                raise RuntimeError("update download cancelled")
+            self._update_q.put(("progress", gen, done, total))
+
         def work():
+            # Worker thread: queue only, never after()/widgets.
             try:
-                path = download_update(
-                    info,
-                    progress_cb=lambda d, tot: self._update_q.put(
-                        ("progress", d, tot)))
-                self._update_q.put(("done", path))
+                path = download_update(info, progress_cb=progress)
+                self._update_q.put(("done", gen, path))
             except Exception as exc:
-                self._update_q.put(("error", str(exc)))
+                self._update_q.put(("error", gen, str(exc)))
 
         threading.Thread(target=work, daemon=True).start()
 
     def _handle_update_queue(self):
+        """Drain the queue on the GUI thread. Progress events are
+        coalesced: however many arrived, only the latest is painted
+        once per tick."""
+        latest_progress = None
         try:
             while True:
                 item = self._update_q.get_nowait()
                 kind = item[0]
-                if kind == "progress" and self._update_dialog:
-                    _k, done, total = item
-                    pct = int(done * 100 / total) if total else 0
-                    self._update_progress["value"] = pct
-                    self._update_status.config(
-                        text=self.S("update_downloading").format(
-                            pct=pct))
+                if kind == "check":
+                    _k, info, ok = item
+                    manual = self._update_check_manual
+                    self._update_checking = False
+                    self._update_check_manual = False
+                    self._update_result(info, manual, ok)
+                elif kind == "progress":
+                    if item[1] == self._update_generation:
+                        latest_progress = item  # coalesce, paint later
                 elif kind == "done":
-                    self._update_downloaded(item[1])
+                    if item[1] == self._update_generation \
+                            and not self._update_cancelled:
+                        latest_progress = None
+                        self._update_downloaded(item[2])
                 elif kind == "error":
+                    if item[1] != self._update_generation \
+                            or self._update_cancelled:
+                        continue
                     self._update_downloading = False
                     if self._update_dialog:
-                        self._update_status.config(
-                            text=self.S("update_download_fail"),
-                            fg=self._fg(self._update_status, "red"))
-                        self._skip_btn.config(state="normal")
+                        self._set_update_status(
+                            "update_download_fail", role="red")
+                        self._skip_btn.config(
+                            state="normal", text=self.S("skip_update"))
                         self._update_now_btn.config(state="normal")
         except queue.Empty:
             pass
+        if latest_progress is not None and self._update_dialog:
+            _k, _gen, done, total = latest_progress
+            pct = int(done * 100 / total) if total else 0
+            self._update_progress["value"] = pct
+            self._set_update_status("update_downloading", pct=pct)
 
     def _update_downloaded(self, path):
         if self._update_dialog:
             self._update_progress["value"] = 100
-            self._update_status.config(
-                text=self.S("update_installing"))
+            self._set_update_status("update_installing")
         try:
-            launch_installer(path)
+            launch_installer(path, background=self.state() in ('withdrawn','iconic'))
         except Exception:
             self._update_downloading = False
             if self._update_dialog:
-                self._update_status.config(
-                    text=self.S("update_download_fail"), fg=self._fg(self._update_status, "red"))
-                self._skip_btn.config(state="normal")
+                self._set_update_status("update_download_fail", role="red")
+                self._skip_btn.config(state="normal",
+                                      text=self.S("skip_update"))
                 self._update_now_btn.config(state="normal")
             return
         # Installer runs silently and relaunches MuteNoise; exit now
         # (keeping autostart settings) so it can replace the exe.
-        self.after(600, self._shutdown_for_update)
+        self._schedule(600, self._shutdown_for_update)
 
     def _shutdown_for_update(self):
+        self.running = False
         self._restore_default_mic()
         self._closed = True
         srv = getattr(self, "_instance_srv", None)
@@ -804,16 +1078,9 @@ class App(tk.Tk):
             except Exception:
                 pass
             self.tray_icon = None
-        for attr in ("_anim_id", "_tick_id"):
-            aid = getattr(self, attr, None)
-            if aid is not None:
-                try:
-                    self.after_cancel(aid)
-                except Exception:
-                    pass
-                setattr(self, attr, None)
+        self._cancel_all_scheduled()
         try:
-            self._save()  # autostart/windows-startup kept as-is
+            self._save(warn=False)  # autostart/windows-startup kept
         except Exception:
             pass
         try:
@@ -852,15 +1119,20 @@ class App(tk.Tk):
         return STRINGS[self.lang][key]
 
     def _apply_language(self):
+        """Retranslate EVERYTHING visible: main window, current status
+        (by key), device line, tray menu and any open dialog."""
         self.subtitle_label.config(text=self.S("subtitle"))
-        self.start_btn.config(
-            text=self.S("stop") if self.running else self.S("start"))
-        if not self.running and getattr(
-                self.status, "_mn_role", "muted") == "muted":
-            # Don't wipe a red/green status message on language or
-            # theme toggle; _apply_theme recolours it by role.
-            self.status.config(text=self.S("status_off"),
-                               fg=self._fg(self.status, "muted"))
+        if getattr(self, "_start_busy", False):
+            self.start_btn.config(text=self.S("status_starting"))
+        else:
+            self.start_btn.config(
+                text=self.S("stop") if self.running else self.S("start"))
+        state = getattr(self, "_status_state", None)
+        if state and state[0] is not None:
+            self._set_status(state[0], role=state[2], **state[1])
+        elif not state and not self.running:
+            self._set_status("status_off", role="muted")
+        # raw engine status text is left as-is (not ours to translate)
         self.strength_label.config(text=self.S("strength"))
         self.hint_label.config(text=self.S("strength_hint"))
         self.advanced_btn.config(
@@ -873,17 +1145,114 @@ class App(tk.Tk):
         self.on_demand_cb.config(text=self.S("mic_on_demand"))
         self.mic_level_label.config(text=self.S("mic_level"))
         self.out_level_label.config(text=self.S("out_level"))
-        self.vad_label.config(text=self.S("vad") + "-", fg=self._fg(self.vad_label, "muted"))
+        if self.running:
+            vad = 0.0
+            try:
+                vad = float(self.engine.vad)
+            except Exception:
+                pass
+            self.vad_label.config(
+                text=self.S("vad") + (self.S("vad_yes") if vad > 0.5
+                                      else self.S("vad_no")),
+                fg=self._fg(self.vad_label,
+                            "green" if vad > 0.5 else "muted"))
+        else:
+            self.vad_label.config(text=self.S("vad") + "-",
+                                  fg=self._fg(self.vad_label, "muted"))
         self.donate_btn.config(text=self.S("donate"))
         self.test_btn.config(text=self.S("noise_test"))
         self.check_update_btn.config(text=self.S("check_update"))
-        if self._update_info:
+        if getattr(self, "_update_info", None):
             self.update_btn.config(text=self.S("update_available").format(
                 v=self._update_info["version"]))
         self.lang_btn.config(text="English" if self.lang == "bn" else "বাংলা")
         self.theme_btn.config(
             text=self.S("light_mode" if self.theme == "dark"
                         else "dark_mode"))
+        try:
+            self._update_device_info()
+        except Exception:
+            pass
+        self._retranslate_dialogs()
+        # Tray menu labels are callables reading S(); ask pystray to
+        # repaint them in the new language.
+        if getattr(self, "tray_icon", None) is not None:
+            try:
+                self.tray_icon.update_menu()
+            except Exception:
+                pass
+
+    def _retranslate_dialogs(self):
+        # Donate dialog
+        if getattr(self, "donate_win", None) is not None:
+            try:
+                self.donate_win.title(self.S("donate_title"))
+                self._donate_title_label.config(text=self.S("donate_title"))
+                self._donate_text_label.config(text=self.S("donate_text"))
+                self.donate_mfs_btn.config(text=self.S("pay_mfs"))
+                self.donate_crypto_btn.config(text=self.S("pay_crypto"))
+                self._donate_note.config(text=self.S("donate_note"))
+                self._donate_sponsors_btn.config(text=self.S("sponsors"))
+                self._donate_close_btn.config(text=self.S("close"))
+            except Exception:
+                pass
+        # Update dialog
+        if getattr(self, "_update_dialog", None) is not None \
+                and getattr(self, "_update_info", None):
+            try:
+                info = self._update_info
+                self._update_dialog.title(self.S("update_title"))
+                self._update_heading.config(
+                    text="\u2b06 " + self.S("update_heading").format(
+                        v=info["version"]))
+                self._update_current.config(
+                    text=self.S("update_current").format(v=APP_VERSION))
+                self._update_whats.config(text=self.S("whats_new"))
+                self._skip_btn.config(text=self.S(
+                    "cancel" if self._update_downloading
+                    else "skip_update"))
+                self._update_now_btn.config(text=self.S("update_now"))
+                if not info.get("notes"):
+                    self._update_notes.config(state="normal")
+                    self._update_notes.delete("1.0", "end")
+                    self._update_notes.insert(
+                        "1.0", self.S("update_notes_fallback"))
+                    self._update_notes.config(state="disabled")
+                if self._update_status_state:
+                    key, fmt, role = self._update_status_state
+                    self._set_update_status(key, role=role, **fmt)
+            except Exception:
+                pass
+        # Noise-test dialog
+        if getattr(self, "_test_win", None) is not None:
+            try:
+                self._test_win.title(self.S("test_title"))
+                self._test_title_label.config(text=self.S("test_title"))
+                self._test_hint_label.config(text=self.S("test_hint"))
+                self._test_record_btn.config(text=self.S("test_record"))
+                self._test_close_btn.config(text=self.S("close"))
+                self._refresh_test_play_buttons()
+                if self._test_status_state:
+                    key, fmt, role = self._test_status_state
+                    self._set_test_status(key, role=role, **fmt)
+            except Exception:
+                pass
+        # Message dialog (friendly errors re-localize from the exc)
+        if getattr(self, "_message_win", None) is not None:
+            try:
+                if getattr(self, "_message_text_key", None):
+                    self._message_text = self.S(self._message_text_key)
+                    self._message_label.config(text=self._message_text)
+                elif getattr(self, "_message_exc", None) is not None:
+                    self._message_text = friendly_error(
+                        self._message_exc, self.lang)
+                    self._message_label.config(text=self._message_text)
+                    self._message_win.title(self.S("problem_title"))
+                    self._message_title_label.config(
+                        text=self.S("problem_title"))
+                self._message_ok_btn.config(text=self.S("close"))
+            except Exception:
+                pass
 
     def _toggle_language(self):
         self.lang = "en" if self.lang == "bn" else "bn"
@@ -971,10 +1340,14 @@ class App(tk.Tk):
         except Exception:
             pass
 
-    def _show_message(self, title, text, error=False):
+    def _show_message(self, title, text, error=False, exc=None,
+                      text_key=None):
         """Themed replacement for native messagebox (which stays
-        white in dark mode)."""
+        white in dark mode). With exc=, the text re-localizes when
+        the language toggles while the dialog is open."""
         self._message_text = text
+        self._message_exc = exc
+        self._message_text_key = text_key
         try:
             old = getattr(self, "_message_win", None)
             if old is not None:
@@ -992,14 +1365,15 @@ class App(tk.Tk):
             return
         self._message_win = win
         win.title(title)
-        win.geometry("400x240")
-        win.minsize(340, 200)
+        self._resize_window(400, 240, win=win)
+        win.minsize(*self._clamp_size(340, 200))
         try:
             win.transient(self)
         except Exception:
             pass
-        tk.Label(win, text=title, font=("Segoe UI", 14, "bold")).pack(
-            pady=(16, 6), padx=16)
+        self._message_title_label = tk.Label(
+            win, text=title, font=("Segoe UI", 14, "bold"))
+        self._message_title_label.pack(pady=(16, 6), padx=16)
         msg = tk.Label(win, text=text, wraplength=360, justify="center")
         msg._mn_role = "red" if error else "fg"
         msg.pack(padx=16, pady=4, fill="both", expand=True)
@@ -1007,6 +1381,7 @@ class App(tk.Tk):
 
         def close():
             self._message_win = None
+            self._message_exc = None
             try:
                 win.destroy()
             except Exception:
@@ -1037,7 +1412,7 @@ class App(tk.Tk):
         keep = {id(getattr(self, name, None)) for name in
                 ("start_btn", "donate_btn", "update_btn",
                  "_update_now_btn", "_test_record_btn",
-                 "_message_ok_btn")}
+                 "_message_ok_btn", "donate_qr_label")}
         muted = {id(getattr(self, name, None)) for name in
                  ("subtitle_label", "version_label", "device_info",
                   "hint_label", "vad_label", "advanced_btn",
@@ -1195,21 +1570,30 @@ class App(tk.Tk):
             self._ttk_style = style
         except Exception:
             pass
+        try:
+            self._highlight_donate_buttons()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ animation
     def _animate(self):
         """Header wave animation: bars breathe gently when idle and
-        dance with the clean-voice level while running. Small canvas,
-        ~16 fps, a few dozen shapes - no measurable lag."""
+        dance with the clean-voice level while running. Paused while
+        the window is hidden in the tray (no drawing at all, slower
+        wake-up just to notice it coming back)."""
         if self._closed:
             return
-        try:
-            self._draw_wave()
-        except Exception:
-            pass
-        self._anim_id = self.after(60, self._animate)
+        hidden = self._window_hidden()
+        if not hidden:
+            try:
+                self._draw_wave()
+            except Exception:
+                pass
+        self._anim_id = self._schedule(500 if hidden else 60, self._animate)
 
     def _draw_wave(self):
+        """Reuse canvas items: bars/strand/dot are created once and
+        then only moved/recoloured - no delete+recreate churn."""
         c = self.wave_canvas
         t = THEMES[self.theme]
         try:
@@ -1227,29 +1611,38 @@ class App(tk.Tk):
                 level = min(1.0, float(self.engine.out_level) * 3.0)
             except Exception:
                 level = 0.0
-        c.delete("all")
         bars = 36
+        if not self._wave_items:
+            bar_ids = [c.create_line(0, mid, 0, mid, width=3,
+                                     capstyle="round")
+                       for _ in range(bars)]
+            strand_id = c.create_line(0, mid, width, mid, width=2,
+                                      smooth=True)
+            dot_id = c.create_oval(0, 0, 0, 0, outline="")
+            self._wave_items = (bar_ids, strand_id, dot_id)
+        bar_ids, strand_id, dot_id = self._wave_items
         gap = width / bars
-        for i in range(bars):
+        for i, item in enumerate(bar_ids):
             x = gap * (i + 0.5)
             wave = (math.sin(self._anim_phase + i * 0.55) * 0.5
                     + math.sin(self._anim_phase * 0.6 + i * 0.23) * 0.5)
             amp = 3 + abs(wave) * (5 + level * 18)
-            colour = t["wave"] if i % 3 else t["wave2"]
-            c.create_line(x, mid - amp, x, mid + amp,
-                          fill=colour, width=3, capstyle="round")
-        # Sweeping orange strand across the bars, like the reel.
+            c.coords(item, x, mid - amp, x, mid + amp)
+            c.itemconfig(item, fill=t["wave"] if i % 3 else t["wave2"])
         points = []
         for i in range(25):
             x = width * i / 24
             y = mid + math.sin(self._anim_phase * 0.8 + i * 0.45) * 10
             points.extend([x, y])
-        c.create_line(*points, fill=t["strand"], width=2, smooth=True)
+        c.coords(strand_id, *points)
+        c.itemconfig(strand_id, fill=t["strand"])
         if self.running:
-            # Pulsing dot = live.
             r = 4 + 2 * abs(math.sin(self._anim_phase))
-            c.create_oval(width - 18 - r, 8 - r / 2, width - 18 + r,
-                          8 + r / 2, fill=t["wave"], outline="")
+            c.coords(dot_id, width - 18 - r, 8 - r / 2,
+                     width - 18 + r, 8 + r / 2)
+            c.itemconfig(dot_id, fill=t["wave"], state="normal")
+        else:
+            c.itemconfig(dot_id, state="hidden")
 
     # ------------------------------------------------------------ donate
     @staticmethod
@@ -1261,23 +1654,74 @@ class App(tk.Tk):
                 return cand
         return None
 
+    def _highlight_donate_buttons(self):
+        """Active QR choice is visibly highlighted (accent fill);
+        the inactive one follows the theme."""
+        if getattr(self, "donate_win", None) is None:
+            return
+        t = THEMES[self.theme]
+        for btn, kind in ((getattr(self, "donate_mfs_btn", None), "mfs_qr"),
+                          (getattr(self, "donate_crypto_btn", None),
+                           "crypto_qr")):
+            if btn is None:
+                continue
+            try:
+                if getattr(self, "_donate_kind", "mfs_qr") == kind:
+                    btn.config(bg="#e91e63", fg="white",
+                               activebackground="#c2185b",
+                               activeforeground="white", relief="flat",
+                               bd=0, highlightthickness=0)
+                else:
+                    btn.config(bg=t["button"], fg=t["fg"],
+                               activebackground=t["button_active"],
+                               activeforeground=t["fg"], relief="flat",
+                               bd=0, highlightthickness=0)
+            except Exception:
+                pass
+
+    def _close_donate(self):
+        win, self.donate_win = self.donate_win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
     def _open_donate(self):
+        if getattr(self, "donate_win", None) is not None:
+            # Singleton: second click brings the open dialog forward.
+            try:
+                self.donate_win.lift()
+                self.donate_win.focus_force()
+                return
+            except Exception:
+                self.donate_win = None
         win = tk.Toplevel(self)
         self.donate_win = win
         win.title(self.S("donate_title"))
-        win.geometry("380x560")
-        tk.Label(win, text=self.S("donate_title"),
-                 font=("Segoe UI", 15, "bold")).pack(pady=(12, 4))
-        tk.Label(win, text=self.S("donate_text"), wraplength=340,
-                 justify="center").pack(padx=14)
+        self._resize_window(380, 560, win=win)
+        win.minsize(*self._clamp_size(340, 480))
+        win.protocol("WM_DELETE_WINDOW", self._close_donate)
+        self._donate_title_label = tk.Label(
+            win, text=self.S("donate_title"),
+            font=("Segoe UI", 15, "bold"))
+        self._donate_title_label.pack(pady=(12, 4))
+        self._donate_text_label = tk.Label(
+            win, text=self.S("donate_text"), wraplength=340,
+            justify="center")
+        self._donate_text_label.pack(padx=14)
         row = tk.Frame(win)
         row.pack(pady=10)
-        self.donate_qr_label = tk.Label(win, text="", padx=10, pady=10)
+        # White background + padding = QR quiet zone, scannable in
+        # dark mode too (theme walk must not recolour this label).
+        self.donate_qr_label = tk.Label(win, text="", padx=10, pady=10,
+                                        bg="white")
         self._donate_img = None
 
         def show(kind):
             path = self._asset_path(DONATE[kind])
             self._donate_kind = kind
+            self._highlight_donate_buttons()
             if Image is not None and ImageTk is not None:
                 try:
                     b64 = DONATE_B64.get(kind)
@@ -1287,16 +1731,26 @@ class App(tk.Tk):
                         img = Image.open(path)
                     else:
                         raise FileNotFoundError(kind)
+                    img = img.convert("RGB")
                     w, h = img.size
                     img = img.resize((300, max(1, int(h * 300 / w))))
-                    self._donate_img = ImageTk.PhotoImage(img)
+                    # Pad with white quiet-zone border for scanners.
+                    pad = 18
+                    canvas = Image.new(
+                        "RGB", (img.size[0] + 2 * pad,
+                                img.size[1] + 2 * pad), "white")
+                    canvas.paste(img, (pad, pad))
+                    self._donate_img = ImageTk.PhotoImage(canvas)
+                    self._donate_canvas_size = canvas.size
                     self.donate_qr_label.config(
-                        image=self._donate_img, text="")
+                        image=self._donate_img, text="", bg="white")
                     return
                 except Exception:
                     pass
-            self.donate_qr_label.config(image="", text=path or kind)
+            self.donate_qr_label.config(image="", text=path or kind,
+                                        bg="white")
 
+        self._donate_show = show
         mfs_btn = tk.Button(row, text=self.S("pay_mfs"),
                             command=lambda: show("mfs_qr"))
         mfs_btn.pack(side="left", padx=4)
@@ -1310,36 +1764,55 @@ class App(tk.Tk):
             wraplength=340, justify="center")
         self._donate_note._mn_role = "muted"
         self._donate_note.pack(padx=14, pady=8)
-        tk.Button(win, text=self.S("sponsors"),
-                  command=lambda: webbrowser.open(
-                      DONATE["sponsors_url"])).pack(pady=2)
-        tk.Button(win, text=self.S("close"),
-                  command=win.destroy).pack(pady=6)
+        self._donate_sponsors_btn = tk.Button(
+            win, text=self.S("sponsors"),
+            command=lambda: webbrowser.open(DONATE["sponsors_url"]))
+        self._donate_sponsors_btn.pack(pady=2)
+        self._donate_close_btn = tk.Button(
+            win, text=self.S("close"), command=self._close_donate)
+        self._donate_close_btn.pack(pady=6)
         self._apply_theme()
         show("mfs_qr")
 
     # ------------------------------------------------------------ devices
     # ------------------------------------------------------------ noise test
+    def _set_test_status(self, key, role="muted", **fmt):
+        self._test_status_state = (key, fmt, role)
+        if getattr(self, "_test_win", None) is not None:
+            try:
+                self._test_status.config(
+                    text=self.S(key).format(**fmt) if fmt else self.S(key),
+                    fg=self._fg(self._test_status, role))
+            except Exception:
+                pass
+
     def _open_noise_test(self):
-        """Record 5s from the selected mic, play raw vs cleaned."""
+        """Record 5s from the selected mic, play raw vs cleaned.
+        Works without VB-CABLE: only a real mic + speakers needed."""
         if sd is None or process_recording is None:
-            self._show_message("MuteNoise", self.S("test_fail"))
+            self._show_message("MuteNoise", self.S("test_fail"),
+                               text_key="test_fail")
             return
         if self._test_win is not None:
             try:
                 self._test_win.lift()
+                self._test_win.focus_force()
                 return
             except Exception:
                 self._test_win = None
         win = tk.Toplevel(self)
         self._test_win = win
         win.title(self.S("test_title"))
-        win.geometry("400x300")
+        self._resize_window(400, 300, win=win)
         win.resizable(False, False)
-        tk.Label(win, text=self.S("test_title"),
-                 font=("Segoe UI", 15, "bold")).pack(pady=(14, 4))
-        tk.Label(win, text=self.S("test_hint"), wraplength=360,
-                 justify="center").pack(padx=16, pady=4)
+        self._test_title_label = tk.Label(
+            win, text=self.S("test_title"),
+            font=("Segoe UI", 15, "bold"))
+        self._test_title_label.pack(pady=(14, 4))
+        self._test_hint_label = tk.Label(
+            win, text=self.S("test_hint"), wraplength=360,
+            justify="center")
+        self._test_hint_label.pack(padx=16, pady=4)
         self._test_status = tk.Label(win, text="",
                                      wraplength=360, justify="center")
         self._test_status._mn_role = "muted"
@@ -1354,22 +1827,26 @@ class App(tk.Tk):
         row.pack(pady=6)
         self._test_before_btn = tk.Button(
             row, text=self.S("test_play_before"), state="disabled",
-            command=lambda: self._play_test(self._test_before))
+            command=lambda: self._play_test(self._test_before, "before"))
         self._test_before_btn.pack(side="left", padx=4)
         self._test_after_btn = tk.Button(
             row, text=self.S("test_play_after"), state="disabled",
-            command=lambda: self._play_test(self._test_after))
+            command=lambda: self._play_test(self._test_after, "after"))
         self._test_after_btn.pack(side="left", padx=4)
-        tk.Button(win, text=self.S("close"),
-                  command=self._close_noise_test).pack(pady=10)
+        self._test_close_btn = tk.Button(
+            win, text=self.S("close"), command=self._close_noise_test)
+        self._test_close_btn.pack(pady=10)
         win.protocol("WM_DELETE_WINDOW", self._close_noise_test)
+        self._refresh_test_play_buttons()
         self._apply_theme()
 
     def _close_noise_test(self):
-        try:
-            sd.stop()
-        except Exception:
-            pass
+        # Invalidate any in-flight recording/playback generation so a
+        # late worker result can never touch a reopened dialog.
+        self._test_generation += 1
+        self._test_recording = False
+        self._test_processing = False
+        self._stop_test_playback()
         win, self._test_win = self._test_win, None
         if win is not None:
             try:
@@ -1377,26 +1854,37 @@ class App(tk.Tk):
             except Exception:
                 pass
 
+    def _selected_mic(self):
+        """(index, name) of the chosen real mic only - no CABLE /
+        output requirement (noise test works before VB-CABLE)."""
+        in_pos = self.in_box.current()
+        if in_pos < 0 or in_pos >= len(getattr(self, "in_devs", [])):
+            raise ValueError("Select a microphone first.")
+        return self.in_devs[in_pos]
+
     def _start_noise_test(self):
-        if self._test_recording:
+        if self._test_recording or self._test_processing:
             return
         try:
-            (in_dev, _in_name), _out = self._selected()
+            in_dev, _in_name = self._selected_mic()
         except Exception:
-            self._test_status.config(text=self.S("test_fail"), fg=self._fg(self._test_status, "red"))
+            self._set_test_status("test_fail", role="red")
             return
+        self._stop_test_playback()
+        self._test_generation += 1
+        gen = self._test_generation
         self._test_recording = True
         self._test_record_btn.config(state="disabled")
         self._test_before_btn.config(state="disabled")
         self._test_after_btn.config(state="disabled")
         strength = self.strength_var.get() / 100.0
         for left in (5, 4, 3, 2, 1):
-            self.after((5 - left) * 1000, lambda s=left:
-                       self._test_status.config(
-                           text=self.S("test_recording").format(s=s),
-                           fg=self._fg(self._test_status, "red")))
+            self._schedule((5 - left) * 1000,
+                        lambda s=left, g=gen:
+                        self._test_countdown(g, s))
 
         def work():
+            # Worker thread: queue only, never after()/widgets.
             try:
                 sr = 48000
                 try:
@@ -1410,6 +1898,7 @@ class App(tk.Tk):
                              device=in_dev, dtype="float32")
                 sd.wait()
                 x = rec.reshape(-1)
+                self._test_q.put(("processing", gen))
                 denoiser = RNNoise(strength=strength) \
                     if RNNoise is not None else None
                 try:
@@ -1418,38 +1907,121 @@ class App(tk.Tk):
                 finally:
                     if denoiser is not None:
                         denoiser.close()
-                self.after(0, lambda: self._noise_test_done(before, after))
+                self._test_q.put(("done", gen, before, after))
             except Exception:
-                self.after(0, self._noise_test_failed)
+                self._test_q.put(("failed", gen))
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _test_countdown(self, gen, left):
+        if gen != self._test_generation or self._test_win is None \
+                or not self._test_recording:
+            return
+        self._set_test_status("test_recording", role="red", s=left)
+
+    def _handle_test_queue(self):
+        try:
+            while True:
+                item = self._test_q.get_nowait()
+                kind, gen = item[0], item[1]
+                if gen != self._test_generation:
+                    continue  # stale recording (closed/restarted)
+                if kind == "processing":
+                    self._test_recording = False
+                    self._test_processing = True
+                    self._set_test_status("test_processing", role="orange")
+                elif kind == "done":
+                    self._noise_test_done(item[2], item[3])
+                elif kind == "failed":
+                    self._noise_test_failed()
+        except queue.Empty:
+            pass
+
     def _noise_test_done(self, before, after):
         self._test_recording = False
+        self._test_processing = False
         self._test_before, self._test_after = before, after
         if self._test_win is None:
             return
-        self._test_status.config(text=self.S("test_done"), fg=self._fg(self._test_status, "green"))
+        self._set_test_status("test_done", role="green")
         self._test_record_btn.config(state="normal")
-        self._test_before_btn.config(state="normal")
-        self._test_after_btn.config(state="normal")
+        self._refresh_test_play_buttons()
 
     def _noise_test_failed(self):
         self._test_recording = False
+        self._test_processing = False
         if self._test_win is None:
             return
-        self._test_status.config(text=self.S("test_fail"), fg=self._fg(self._test_status, "red"))
+        self._set_test_status("test_fail", role="red")
         self._test_record_btn.config(state="normal")
+        self._refresh_test_play_buttons()
 
-    def _play_test(self, audio):
+    def _default_output_device(self):
+        """System default output for playback, unless that default is
+        a virtual device (CABLE Input) - then first real output.
+        Never play the test into the virtual mic."""
+        outs = getattr(self, "out_devs", []) or list_devices("out")
+        default_idx = None
+        try:
+            dev = sd.default.device
+            default_idx = int(dev[1]) if isinstance(
+                dev, (list, tuple)) else int(dev)
+        except Exception:
+            default_idx = None
+        if default_idx is not None:
+            for idx, name in outs:
+                if idx == default_idx and not is_virtual_device(name):
+                    return idx
+        for idx, name in outs:
+            if not is_virtual_device(name):
+                return idx
+        return None
+
+    def _refresh_test_play_buttons(self):
+        if getattr(self, "_test_win", None) is None:
+            return
+        busy = self._test_recording or self._test_processing
+        for btn, which, key, audio in (
+                (self._test_before_btn, "before", "test_play_before",
+                 self._test_before),
+                (self._test_after_btn, "after", "test_play_after",
+                 self._test_after)):
+            try:
+                btn.config(
+                    text=self.S("test_stop_playback")
+                    if self._test_playing == which else self.S(key),
+                    state="disabled" if busy or audio is None
+                    else "normal")
+            except Exception:
+                pass
+
+    def _stop_test_playback(self):
+        self._test_play_token += 1
+        was = self._test_playing
+        self._test_playing = None
+        if was is not None and sd is not None:
+            try:
+                sd.stop()
+            except Exception:
+                pass
+        self._refresh_test_play_buttons()
+
+    def _play_test(self, audio, which=None):
+        """Playback controller: press again (or the other button, or
+        Record/Close) to stop. Only one clip plays at a time."""
         if audio is None or sd is None:
             return
-        # Play on speakers/headphones, never into CABLE Input.
-        out_dev = None
-        for idx, name in getattr(self, "out_devs", []):
-            if not is_virtual_device(name):
-                out_dev = idx
-                break
+        if which is not None and self._test_playing == which:
+            self._stop_test_playback()
+            return
+        self._stop_test_playback()
+        out_dev = self._default_output_device()
+        self._test_playing = which
+        self._test_play_token += 1
+        token = self._test_play_token
+        self._refresh_test_play_buttons()
+        # Auto-reset the Stop label when the 5s clip ends.
+        self._schedule(5300, lambda: self._test_playback_ended(token))
 
         def work():
             try:
@@ -1460,18 +2032,24 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _test_playback_ended(self, token):
+        if token == self._test_play_token:
+            self._test_playing = None
+            self._refresh_test_play_buttons()
+
     def _toggle_advanced(self):
         self.advanced_open = not self.advanced_open
+        banner = 48 if getattr(self, "_banner_shown", False) else 0
         if self.advanced_open:
             self.advanced_frame.pack(fill="x")
             self.advanced_btn.config(text=self.S("advanced") + " -")
-            self.geometry("480x820")
-            self.minsize(440, 700)
+            self._resize_window(480, 820 + banner)
+            self.minsize(*self._clamp_size(440, 700))
         else:
             self.advanced_frame.pack_forget()
             self.advanced_btn.config(text=self.S("advanced") + " +")
-            self.geometry("440x530")
-            self.minsize(420, 510)
+            self._resize_window(440, 530 + banner)
+            self.minsize(*self._clamp_size(420, 510))
 
     @staticmethod
     def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False,
@@ -1512,7 +2090,7 @@ class App(tk.Tk):
 
     def _update_device_info(self):
         try:
-            (_in_dev, in_name), (_out_dev, out_name) = self._selected()
+            _in_dev, in_name = self._selected_mic()
         except Exception:
             self.device_info.config(text="")
             return
@@ -1534,11 +2112,11 @@ class App(tk.Tk):
             self.in_box.current(pos)
         self._update_device_info()
         if not self.in_devs or not self.out_devs:
-            self.status.config(text=self.S("no_device"), fg=self._fg(self.status, "red"))
+            self._set_status("no_device", role="red")
         elif not any("cable input" in n.lower() for _, n in self.out_devs):
-            self.status.config(text=self.S("no_cable"), fg=self._fg(self.status, "red"))
+            self._set_status("no_cable", role="red")
         elif not self.running:
-            self.status.config(text=self.S("status_off"), fg=self._fg(self.status, "muted"))
+            self._set_status("status_off", role="muted")
 
     def _selected(self):
         in_pos = self.in_box.current()
@@ -1556,12 +2134,36 @@ class App(tk.Tk):
         return self.in_devs[in_pos], out
 
     def _on_mic_selected(self, _event=None):
-        """Selecting a mic auto-starts processing (restart if running)."""
+        """Selecting a mic auto-starts processing (restart if running),
+        debounced: rapid combobox changes collapse into one restart
+        with the final mic. This is an explicit selection, so it is
+        the one case where the mic name is persisted."""
+        try:
+            _dev, name = self._selected_mic()
+            self._explicit_mic_name = name
+        except Exception:
+            pass
         self._update_device_info()
+        self._save()
+        if self._mic_debounce_id is not None:
+            self._cancel_scheduled(self._mic_debounce_id)
+        self._mic_debounce_id = self._schedule(
+            300, self._apply_mic_selection)
+
+    def _apply_mic_selection(self):
+        self._mic_debounce_id = None
+        if self._closed or self._start_busy:
+            return
+        self._restart_engine()
+
+    def _restart_engine(self):
         if self.running:
-            self.engine.stop()
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
             self.running = False
-            self._start_stop()
+            self._start_stop(restart=True)
         else:
             self._start_stop()
 
@@ -1572,14 +2174,28 @@ class App(tk.Tk):
         if save:
             self._save()
 
-    def _save(self):
+    def _on_bypass_toggle(self):
+        self._apply(save=True)
+        # Visible feedback: bypass means raw voice, no suppression.
+        if self.bypass_var.get():
+            self._set_status("bypass_on", role="orange")
+        else:
+            self._set_status("bypass_off",
+                             role="green" if self.running else "muted")
+
+    def _save(self, warn=True):
+        """Persist settings. The mic name written is the explicitly
+        selected one - auto-detected combobox values from _refresh
+        are never silently persisted. Returns True on success; on
+        failure warns (once until a save succeeds again)."""
         try:
-            (in_dev, in_name), (out_dev, out_name) = self._selected()
+            _in, (_out_dev, out_name) = self._selected()
         except Exception:
-            in_name = self.settings["input_device_name"]
-            out_name = self.settings["output_device_name"]
+            out_name = self.settings.get("output_device_name",
+                                         "CABLE Input")
         self.settings.update({
-            "input_device_name": in_name,
+            "input_device_name": getattr(self, "_explicit_mic_name", "")
+            or "",
             "output_device_name": out_name,
             "strength": int(self.strength_var.get()),
             "bypass": bool(self.bypass_var.get()),
@@ -1587,20 +2203,35 @@ class App(tk.Tk):
             "windows_startup": bool(self.win_startup_var.get()),
             "startup_auto_enabled": bool(
                 self.settings.get("startup_auto_enabled")),
+            "windows_startup_opt_out": bool(
+                self.settings.get("windows_startup_opt_out")),
             "minimize_to_tray": bool(self.tray_var.get()),
             "mic_on_demand": bool(self.on_demand_var.get()),
             "language": self.lang,
             "theme": self.theme,
+            "virtual_mic_original": str(
+                self.settings.get("virtual_mic_original") or ""),
             "previous_default_mic_ids": dict(
                 self.settings.get("previous_default_mic_ids") or {}),
             "skipped_update_version": str(
                 self.settings.get("skipped_update_version") or ""),
         })
-        save_settings(self.settings)
+        try:
+            ok = save_settings(self.settings)
+        except Exception:
+            ok = False
+        if ok:
+            self._save_warned = False
+            return True
+        if warn and not self._save_warned and not self._closed:
+            self._save_warned = True
+            self._set_status("save_fail", role="orange")
+        return False
 
     def _set_running_ui(self, running):
         self.running = running
         self.start_btn.config(
+            state="disabled" if self._start_busy else "normal",
             text=self.S("stop") if running else self.S("start"),
             bg="#c0392b" if running else "#1a9e4b",
             activebackground="#96281b" if running else "#157a39")
@@ -1654,14 +2285,17 @@ class App(tk.Tk):
         enabled = bool(self.win_startup_var.get())
         if not self._set_windows_startup(enabled):
             self.win_startup_var.set(not enabled)
-            self.status.config(
-                text=self.S("win_fail"),
-                fg=self._fg(self.status, "red"))
+            self._set_status("win_fail", role="red")
             return
-        self._save()
-        self.status.config(
-            text=self.S("win_on") if enabled else self.S("win_off"),
-            fg=self._fg(self.status, "muted"))
+        # An explicit uncheck is an opt-out: Start must never silently
+        # re-enable Windows startup behind the user's back.
+        self.settings["windows_startup_opt_out"] = not enabled
+        self.settings["startup_auto_enabled"] = True
+        saved = self._save()
+        self._set_status("win_on" if enabled else "win_off",
+                         role="muted")
+        if not saved:
+            self._set_status("save_fail", role="orange")
 
     def _turn_off_autostart(self):
         """Explicit Stop/Exit = OFF, including Windows boot autostart.
@@ -1669,7 +2303,11 @@ class App(tk.Tk):
         tray and keeps running. Next Start re-enables everything."""
         self._autostart = False
         try:
-            self.settings["startup_auto_enabled"] = False
+            # Keep the opt-out marker across Stop: startup_auto_enabled
+            # stays True so the next Start does not re-enable a Windows
+            # startup the user explicitly unchecked.
+            if not self.settings.get("windows_startup_opt_out"):
+                self.settings["startup_auto_enabled"] = False
         except Exception:
             pass
         try:
@@ -1705,22 +2343,42 @@ class App(tk.Tk):
     def _on_demand_toggle(self):
         self._save()
         if self.running:
-            # Restart so the new mode applies immediately.
-            self.engine.stop()
-            self.running = False
-            self._start_stop()
+            self._restart_engine()  # new mode applies immediately
 
-    def _start_stop(self, auto=False):
+    def _start_stop(self, auto=False, restart=False):
+        if self._start_busy or self._closed:
+            return
         if self.running:
-            self.engine.stop()
+            # Explicit Stop = fully OFF (autostart + Windows startup).
+            self._start_busy = True
+            self.start_btn.config(state="disabled")
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
+            finally:
+                self._start_busy = False
             self._restore_default_mic()
             restore_virtual_mic_name(self.settings.get("virtual_mic_original"))
             self._turn_off_autostart()
-            self._save()
+            saved = self._save()
             self._set_running_ui(False)
-            self.status.config(text=self.S("status_stopped"), fg=self._fg(self.status, "muted"))
-            self.vad_label.config(text=self.S("vad") + "-", fg=self._fg(self.vad_label, "muted"))
+            self._set_status("status_stopped", role="muted")
+            if not saved:
+                self._set_status("save_fail", role="orange")
+            self.vad_label.config(text=self.S("vad") + "-",
+                                  fg=self._fg(self.vad_label, "muted"))
             return
+        # Busy state: Start disabled + "Starting…" painted before the
+        # (possibly slow) device open, so double-clicks can't stack.
+        self._start_busy = True
+        self.start_btn.config(state="disabled",
+                              text=self.S("status_starting"))
+        self._set_status("status_starting", role="muted")
+        try:
+            self.update_idletasks()
+        except Exception:
+            pass
         try:
             (in_dev, in_name), (out_dev, out_name) = self._selected()
             self.engine.start(
@@ -1730,34 +2388,60 @@ class App(tk.Tk):
                 in_name=in_name, out_name=out_name,
                 on_demand=bool(self.on_demand_var.get()))
         except Exception as e:
+            self._start_busy = False
+            # Full cleanup of any partial start. On a restart failure
+            # the old session is gone too: restore the real default
+            # mic / virtual name and clear autostart, exactly like
+            # Stop, instead of leaving Windows pointing at a dead
+            # virtual mic with a "Stop" button.
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
+            if restart:
+                self._restore_default_mic()
+                restore_virtual_mic_name(
+                    self.settings.get("virtual_mic_original"))
+                self._turn_off_autostart()
+                self._save(warn=False)
+            self._set_running_ui(False)
             if auto:
-                self.status.config(text=self.S("auto_fail"), fg=self._fg(self.status, "red"))
+                self._set_status("auto_fail", role="red")
             else:
-                self._show_message("MuteNoise - Problem",
+                self._set_status("auto_fail", role="red")
+                self._show_message(self.S("problem_title"),
                                    friendly_error(e, self.lang),
-                                   error=True)
+                                   error=True, exc=e)
             return
+        self._start_busy = False
         self._autostart = True
+        if not auto:
+            # Pressing Start / selecting a mic is explicit: remember
+            # this mic. Auto-start never rewrites the saved mic.
+            self._explicit_mic_name = in_name
         original = rename_virtual_mic()
         default_ok = self._activate_default_mic()
         if original and not self.settings.get("virtual_mic_original"):
             self.settings["virtual_mic_original"] = original
         # First Start ever: turn on Windows auto-start too, so next
         # PC boot MuteNoise runs hidden in tray, engine on, no window
-        # and no re-selecting. Only once - if the user later unchecks
-        # it in Advanced, that choice is respected.
-        if not self.settings.get("startup_auto_enabled"):
+        # and no re-selecting. Only once, and never if the user has
+        # explicitly opted out of Windows startup.
+        if not self.settings.get("startup_auto_enabled") \
+                and not self.settings.get("windows_startup_opt_out"):
             self.settings["startup_auto_enabled"] = True
             if self._set_windows_startup(True):
                 self.win_startup_var.set(True)
-        self._save()
+        saved = self._save()
         self._set_running_ui(True)
         self._default_ok = default_ok
         self._shown_waiting = bool(self.engine.mic_waiting)
-        self.status.config(
-            text=self.S("status_waiting" if self._shown_waiting else
-                        "status_running" if default_ok
-                        else "status_running_manual"), fg=self._fg(self.status, "green"))
+        self._set_status(
+            "status_waiting" if self._shown_waiting else
+            "status_running" if default_ok
+            else "status_running_manual", role="green")
+        if not saved:
+            self._set_status("save_fail", role="orange")
 
     def _engine_status(self, msg, ok=True):
         # Called from the watchdog thread. Tkinter is NOT thread-safe, so
@@ -1790,14 +2474,17 @@ class App(tk.Tk):
         if pystray is None:
             return
         try:
+            # Callable labels: tray menu follows language + running
+            # state without rebuilding the icon.
             menu = pystray.Menu(
-                pystray.MenuItem("Open MuteNoise",
+                pystray.MenuItem(lambda _i: self.S("tray_open"),
                                  lambda *_a: self._cmd_q.put("open"),
                                  default=True),
                 pystray.MenuItem(
-                    lambda _item: "Stop" if self.running else "Start",
+                    lambda _i: self.S("stop") if self.running
+                    else self.S("start"),
                     lambda *_a: self._cmd_q.put("start_stop")),
-                pystray.MenuItem("Exit",
+                pystray.MenuItem(lambda _i: self.S("tray_exit"),
                                  lambda *_a: self._cmd_q.put("exit")))
             self.tray_icon = pystray.Icon(
                 "MuteNoise", self._tray_image(), "MuteNoise", menu)
@@ -1815,7 +2502,7 @@ class App(tk.Tk):
             pass
         if getattr(self, "_pending_update_dialog", False):
             self._pending_update_dialog = False
-            self.after(400, self._show_update_dialog)
+            self._schedule(400, self._show_update_dialog)
 
     def _handle_cmd(self, cmd):
         if cmd == "open":
@@ -1826,56 +2513,89 @@ class App(tk.Tk):
             self._exit_app()
 
     def _tick(self):
+        """GUI-thread pump for every worker queue. try/finally: the
+        next tick is always scheduled (unless closed), even if a
+        handler raises - one bad message must not freeze the UI."""
         if self._closed:
             return
-        self._handle_update_queue()
         try:
-            while True:
-                self._handle_cmd(self._cmd_q.get_nowait())
-                if self._closed:
-                    return
-        except queue.Empty:
-            pass
-        try:
-            while True:
-                msg, ok = self._status_q.get_nowait()
-                self.status.config(text=msg,
-                                   fg=self._fg(self.status, "green") if ok else "orange")
-        except queue.Empty:
-            pass
-        self.in_meter["value"] = min(100, self.engine.in_level * 300)
-        try:
-            self.simple_meter["value"] = min(
-                100, self.engine.out_level * 300)
-        except Exception:
-            pass
-        self.out_meter["value"] = min(100, self.engine.out_level * 300)
-        if self.running:
-            waiting = bool(self.engine.mic_waiting)
-            if waiting != getattr(self, "_shown_waiting", False):
-                self._shown_waiting = waiting
-                self.status.config(
-                    text=self.S("status_waiting" if waiting else
-                                "status_running"
-                                if getattr(self, "_default_ok", True)
-                                else "status_running_manual"),
-                    fg=self._fg(self.status, "green"))
-            vad = self.engine.vad
-            self.vad_label.config(
-                text=self.S("vad") + (self.S("vad_yes") if vad > 0.5
-                                      else self.S("vad_no")),
-                fg=self._fg(self.vad_label, "green") if vad > 0.5 else "gray")
-        self._tick_id = self.after(100, self._tick)
+            try:
+                self._handle_update_queue()
+            except Exception:
+                pass
+            try:
+                self._handle_test_queue()
+            except Exception:
+                pass
+            try:
+                while True:
+                    self._handle_cmd(self._cmd_q.get_nowait())
+                    if self._closed:
+                        return
+            except queue.Empty:
+                pass
+            except Exception:
+                pass
+            try:
+                while True:
+                    msg, ok = self._status_q.get_nowait()
+                    self._set_status(
+                        text=msg, role="green" if ok else "orange")
+            except queue.Empty:
+                pass
+            except Exception:
+                pass
+            if self._window_hidden():
+                return  # meters/VAD paused while hidden in tray
+            try:
+                self.in_meter["value"] = min(
+                    100, self.engine.in_level * 300)
+                self.simple_meter["value"] = min(
+                    100, self.engine.out_level * 300)
+                self.out_meter["value"] = min(
+                    100, self.engine.out_level * 300)
+            except Exception:
+                pass
+            if self.running:
+                try:
+                    waiting = bool(self.engine.mic_waiting)
+                    if waiting != getattr(self, "_shown_waiting", False):
+                        self._shown_waiting = waiting
+                        self._set_status(
+                            "status_waiting" if waiting else
+                            "status_running"
+                            if getattr(self, "_default_ok", True)
+                            else "status_running_manual", role="green")
+                    vad = self.engine.vad
+                    self.vad_label.config(
+                        text=self.S("vad") + (
+                            self.S("vad_yes") if vad > 0.5
+                            else self.S("vad_no")),
+                        fg=self._fg(self.vad_label,
+                                    "green" if vad > 0.5 else "muted"))
+                except Exception:
+                    pass
+        finally:
+            if not self._closed:
+                self._tick_id = self._schedule(100, self._tick)
 
     def _start_instance_server(self):
-        """Listen for second launches and bring window to front."""
+        """Listen for second launches and bring window to front.
+        No SO_REUSEADDR (a second bind must fail, not share the port)
+        and accept() times out so the thread notices shutdown."""
         import socket
+        srv = None
         try:
             srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             srv.bind(("127.0.0.1", INSTANCE_PORT))
             srv.listen(2)
+            srv.settimeout(0.5)
         except OSError:
+            if srv is not None:
+                try:
+                    srv.close()
+                except Exception:
+                    pass
             return False
         self._instance_srv = srv
 
@@ -1883,10 +2603,13 @@ class App(tk.Tk):
             while not self._closed:
                 try:
                     conn, _addr = srv.accept()
+                except socket.timeout:
+                    continue
                 except OSError:
                     return
                 with conn:
                     try:
+                        conn.settimeout(1)
                         data = conn.recv(64)
                     except OSError:
                         data = b""
@@ -1896,54 +2619,63 @@ class App(tk.Tk):
         return True
 
     def _close(self):
-        # X button: hide to tray, keep running in background.
-        if (self.running and self.tray_icon is not None
-                and self.tray_var.get() and not self._closed):
-            self._save()
-            self.withdraw()
+        """X button: NEVER clears autostart - only Stop / tray Exit
+        do that. With tray: hide there. Tray unavailable: fall back
+        to minimizing to the taskbar (still running, still
+        autostart). Tray-close unchecked: close the app but keep
+        autostart/Windows-startup settings exactly as they were."""
+        if self._closed:
             return
-        self._exit_app()
+        if self.tray_var.get():
+            self._save(warn=False)
+            if self.tray_icon is not None:
+                self.withdraw()
+            else:
+                try:
+                    self.iconify()
+                except Exception:
+                    self.withdraw()
+            return
+        self._shutdown(clear_autostart=False)
 
-    def _exit_app(self):
-        # Exit is an explicit OFF (unlike X = minimize to tray):
-        # no background run, no Windows boot autostart, file unlocked
-        # so the old app can be deleted/uninstalled.
+    def _shutdown(self, clear_autostart):
+        self.running = False
         self._restore_default_mic()
         restore_virtual_mic_name(
             getattr(self, "settings", {}).get("virtual_mic_original"))
-        self._turn_off_autostart()
+        if clear_autostart:
+            self._turn_off_autostart()
         self._closed = True
+        self._cancel_all_scheduled()
         srv = getattr(self, "_instance_srv", None)
         if srv is not None:
             try:
                 srv.close()
             except Exception:
                 pass
+            self._instance_srv = None
         if self.tray_icon is not None:
             try:
                 self.tray_icon.stop()
             except Exception:
                 pass
             self.tray_icon = None
-        if getattr(self, "_anim_id", None) is not None:
-            try:
-                self.after_cancel(self._anim_id)
-            except Exception:
-                pass
-            self._anim_id = None
-        if self._tick_id is not None:
-            try:
-                self.after_cancel(self._tick_id)
-            except Exception:
-                pass
         if _ENGINE_ERROR is None:
             try:
-                self._save()
+                self._save(warn=False)
             except Exception:
                 pass
-            self.engine.stop()
+            try:
+                self.engine.stop()
+            except Exception:
+                pass
         self.destroy()
 
+    def _exit_app(self):
+        # Tray Exit is an explicit OFF (unlike X): no background run,
+        # no Windows boot autostart, file unlocked so the old app can
+        # be deleted/uninstalled.
+        self._shutdown(clear_autostart=True)
 
 
 # ------------------------------------------------ virtual mic naming
@@ -2101,11 +2833,21 @@ def acquire_single_instance():
 
 
 def _main():
+    enable_dpi_awareness()
+    if not acquire_single_instance():
+        # Another MuteNoise is already running: ask it to show its
+        # window and exit instead of stacking a second tray icon.
+        notify_existing_instance()
+        return
     if notify_existing_instance():
-        return  # running app brings its window to front
+        return  # older instance (no mutex) brings its window front
     try:
         app = App(background="--background" in sys.argv)
-        app._start_instance_server()
+        if not app._start_instance_server():
+            # Port held by another instance: hand over and exit.
+            notify_existing_instance()
+            app._shutdown(clear_autostart=False)
+            return
         app.mainloop()
     except Exception as exc:  # no console under pythonw: log + dialog
         log_path = _write_error_log(exc)

@@ -21,6 +21,7 @@ the engine falls back to always-on capture, exactly as before.
 """
 import os
 import sys
+import threading
 import time
 
 # AudioSessionState values from audiopolicy.h
@@ -195,19 +196,59 @@ def _list_sessions(endpoint_id):
         _release(enumerator)
 
 
+# Poll caching: the watchdog asks every 250ms, but a full probe is
+# a registry walk (endpoint lookup) plus COM session enumeration.
+# Cache the endpoint ID for 30s (invalidated on enumeration
+# failure, e.g. cable replugged/renamed) and the probe result for
+# 500ms, so polling is stable at ~2 real probes/second - plenty
+# fast to catch a call starting, without COM churn. DemandGate
+# hysteresis on top means the mic still opens immediately when a
+# fresh probe first reports demand.
+_ENDPOINT_TTL_S = 30.0
+_RESULT_TTL_S = 0.5
+_probe_lock = threading.Lock()
+_probe_cache = {"endpoint_id": None, "endpoint_at": 0.0,
+                "result": None, "result_at": 0.0, "has_result": False}
+
+
+def _cached_endpoint_id(now):
+    if (_probe_cache["endpoint_id"]
+            and now - _probe_cache["endpoint_at"] < _ENDPOINT_TTL_S):
+        return _probe_cache["endpoint_id"]
+    from default_mic import find_virtual_mic_endpoint_id
+    endpoint_id = find_virtual_mic_endpoint_id()
+    _probe_cache["endpoint_id"] = endpoint_id
+    _probe_cache["endpoint_at"] = now
+    return endpoint_id
+
+
 def virtual_mic_in_use():
     """True: another app is capturing from Mute Noise Microphone.
     False: nobody is. None: cannot tell (fall back to always-on)."""
     if sys.platform != "win32":
         return None
     try:
-        from default_mic import find_virtual_mic_endpoint_id
-        endpoint_id = find_virtual_mic_endpoint_id()
-        if not endpoint_id:
-            return None
-        sessions = _list_sessions(endpoint_id)
-        if sessions is None:
-            return None
-        return sessions_in_use(sessions)
+        with _probe_lock:
+            now = time.monotonic()
+            if (_probe_cache["has_result"]
+                    and now - _probe_cache["result_at"]
+                    < _RESULT_TTL_S):
+                return _probe_cache["result"]
+            endpoint_id = _cached_endpoint_id(now)
+            if not endpoint_id:
+                result = None
+            else:
+                sessions = _list_sessions(endpoint_id)
+                if sessions is None:
+                    # Endpoint may have moved (replug/rename):
+                    # forget it so the next probe re-resolves.
+                    _probe_cache["endpoint_id"] = None
+                    result = None
+                else:
+                    result = sessions_in_use(sessions)
+            _probe_cache["result"] = result
+            _probe_cache["result_at"] = now
+            _probe_cache["has_result"] = True
+            return result
     except Exception:
         return None

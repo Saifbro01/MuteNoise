@@ -80,6 +80,9 @@ class FakeWidget:
     def insert(self, index, text):
         self.kw["inserted"] = text
 
+    def delete(self, *a):
+        self.kw["inserted"] = "" 
+
     def yview(self, *a):
         pass
 
@@ -90,7 +93,20 @@ class FakeWidget:
         self.kw["transient"] = master
 
     def winfo_viewable(self):
-        return not self.kw.get("withdrawn", False)
+        return not self.kw.get("withdrawn", False) \
+            and not self.kw.get("iconified", False)
+
+    def winfo_screenwidth(self):
+        return 1920
+
+    def winfo_screenheight(self):
+        return 1080
+
+    def iconify(self):
+        self.kw["iconified"] = True
+
+    def state(self):
+        return "iconic" if self.kw.get("iconified") else "normal"
 
     def current(self, pos=None):
         if pos is None:
@@ -102,9 +118,12 @@ class FakeCanvas(FakeWidget):
     def __init__(self, master=None, **kw):
         super().__init__(master, **kw)
         self.shapes = []
+        self.coords_map = {}
+        self.item_kw = {}
 
     def delete(self, *a):
         self.shapes = []
+        self.coords_map = {}
 
     def create_line(self, *a, **kw):
         self.shapes.append(("line", a, kw))
@@ -113,6 +132,14 @@ class FakeCanvas(FakeWidget):
     def create_oval(self, *a, **kw):
         self.shapes.append(("oval", a, kw))
         return len(self.shapes)
+
+    def coords(self, item, *a):
+        if a:
+            self.coords_map[item] = a
+        return self.coords_map.get(item, ())
+
+    def itemconfig(self, item, **kw):
+        self.item_kw.setdefault(item, {}).update(kw)
 
 
 class FakeTk(FakeWidget):
@@ -160,6 +187,7 @@ class FakeTk(FakeWidget):
 
     def deiconify(self):
         self.kw["withdrawn"] = False
+        self.kw["iconified"] = False
 
     def lift(self):
         self.kw["lifted"] = True
@@ -236,6 +264,10 @@ def _install_mocks():
 
         def stop(self):
             self.stopped = True
+            self.menu_updated = False
+
+        def update_menu(self):
+            self.menu_updated = True
 
     pystray.MenuItem, pystray.Menu, pystray.Icon = (
         FakeMenuItem, FakeMenu, FakeIcon)
@@ -246,17 +278,21 @@ def _install_mocks():
     draw_mod = types.ModuleType("PIL.ImageDraw")
 
     class FakeImage:
-        size = (600, 700)
+        def __init__(self, size=(600, 700)):
+            self.size = size
+            self.pasted = []
 
         def convert(self, mode):
-            return self
+            return FakeImage(self.size)
 
         def resize(self, size):
-            self.resized = size
-            return self
+            return FakeImage(size)
+
+        def paste(self, img, box):
+            self.pasted.append((img.size, box))
 
     image_mod.open = lambda path: FakeImage()
-    image_mod.new = lambda *a, **k: FakeImage()
+    image_mod.new = lambda mode, size, color=None: FakeImage(size)
 
     class FakeDraw:
         def ellipse(self, *a, **k):
@@ -306,6 +342,7 @@ def _install_mocks():
     sd.query_devices = lambda index=None: (
         sd._devices[index] if index is not None else list(sd._devices))
     sd.query_hostapis = lambda: [{"name": "MME"}, {"name": "Windows WASAPI"}]
+    sd.default = types.SimpleNamespace(device=[1, 4])
     sys.modules["sounddevice"] = sd
     return tk, sd
 
@@ -358,11 +395,18 @@ def _make_app(**over):
         "input_device_name": "", "output_device_name": "CABLE Input",
         "strength": 90, "bypass": False,
         "autostart": False, "windows_startup": False,
+        "windows_startup_opt_out": False, "startup_auto_enabled": False,
         "minimize_to_tray": True, "language": "en", "theme": "light"})
     _settings.update(over)
     a = app_mod.App()
     a.engine = FakeEngine()
     return a
+
+
+def _fire_mic(a):
+    """Fire the pending mic-selection debounce callback."""
+    cb = a._after[a._mic_debounce_id]
+    cb()
 
 
 # ---------------------------------------------------------------- tests
@@ -520,11 +564,14 @@ def test_mic_select_auto_starts():
     assert not a.running
     a.in_box.current(1)  # Realtek mic
     a._on_mic_selected()
+    assert not a.running  # debounced, not instant
+    _fire_mic(a)
     assert a.running and "Realtek" in a.engine.started[4]
     assert "CABLE Input" in a.engine.started[5]
     # Changing mic while running restarts with new mic
     a.in_box.current(0)
     a._on_mic_selected()
+    _fire_mic(a)
     assert a.running and "Hands-Free" in a.engine.started[4]
 
 
@@ -573,7 +620,8 @@ def test_engine_status_from_thread_via_queue():
     assert "disconnect" not in a.status.kw["text"]
     a._tick()
     assert "disconnect" in a.status.kw["text"]
-    assert a.status.kw["fg"] == "orange"
+    assert a.status.kw["fg"] == app_mod.THEMES["light"]["orange"]
+    assert a.status._mn_role == "orange"
     assert "Yes" in a.vad_label.kw["text"]
 
 
@@ -838,16 +886,20 @@ def test_dark_mode_toggle_persists_and_recolours():
 def test_wave_animation_draws_and_moves():
     a = _make_app()
     a._draw_wave()
-    first = list(a.wave_canvas.shapes)
-    assert len(first) >= 37  # 36 bars + strand
+    assert len(a.wave_canvas.shapes) == 38  # 36 bars + strand + dot
+    first = dict(a.wave_canvas.coords_map)
     a._draw_wave()
-    second = list(a.wave_canvas.shapes)
-    assert first != second  # phase moved -> animation
-    # Running adds the pulsing live dot and bigger bars
+    # Items are REUSED (no new shapes), only moved.
+    assert len(a.wave_canvas.shapes) == 38
+    assert first != a.wave_canvas.coords_map  # phase moved
+    # Running shows the pulsing live dot; idle hides it (same item)
+    dot = a._wave_items[2]
+    assert a.wave_canvas.item_kw[dot]["state"] == "hidden"
     a.running = True
     a.engine.out_level = 0.3
     a._draw_wave()
-    assert any(kind == "oval" for kind, _a, _kw in a.wave_canvas.shapes)
+    assert a.wave_canvas.item_kw[dot]["state"] == "normal"
+    assert len(a.wave_canvas.shapes) == 38
     a.running = False
     # Animation loop reschedules itself and stops cleanly on exit
     a._animate()
@@ -901,7 +953,7 @@ def test_update_downloads_in_app_and_installs_silently():
         progress_cb(100, 100)
         return "/tmp/MuteNoise-Setup.exe"
     app_mod.download_update = fake_download
-    app_mod.launch_installer = lambda path: launched.append(path)
+    app_mod.launch_installer = lambda path, background=False: launched.append(path)
     try:
         info = {"version": "9.9.9", "notes": "x",
                 "download_url": "https://example.test/s.exe", "size": 100}
@@ -977,6 +1029,9 @@ def test_dark_mode_seamless_everywhere_no_white_patches():
                                                    dark["panel"],
                                                    dark["button"]):
                     continue
+                # QR label white bg is the scanner quiet zone - required.
+                if w is a.donate_qr_label and key == "bg" and val == "white":
+                    continue
                 assert val not in ("white", "#ffffff", "#fff", "gray",
                                    "red", "green", "orange",
                                    "SystemButtonFace",
@@ -1002,7 +1057,7 @@ def test_dark_mode_seamless_everywhere_no_white_patches():
     assert a._test_record_btn.kw["bg"] == "#c0392b"
     assert a._test_record_btn.kw["relief"] == "flat"
     # Semantic status colour survives toggling both ways
-    a.status.config(text="err", fg=a._fg(a.status, "red"))
+    a._set_status(text="err", role="red")
     assert a.status.kw["fg"] == dark["red"]
     a._toggle_theme()
     assert a.status.kw["fg"] == app_mod.THEMES["light"]["red"]
@@ -1012,14 +1067,6 @@ def test_dark_mode_seamless_everywhere_no_white_patches():
     assert a.status.kw["fg"] == dark["red"]
     assert a.donate_win.kw["bg"] == dark["bg"]
     assert a._message_win.kw["bg"] == dark["bg"]
-
-
-if __name__ == "__main__":
-    for name, fn in sorted(list(globals().items())):
-        if name.startswith("test_"):
-            fn()
-            print("PASS", name)
-    print("All GUI tests passed.")
 
 
 def test_mic_on_demand_default_on_waiting_status_and_toggle():
@@ -1071,20 +1118,19 @@ def test_noise_test_record_play_before_after():
         a._open_noise_test()
         assert a._test_win is not None
         a._start_noise_test()
-        # recording runs in a thread; wait for done callback state
+        # recording runs in a thread; results arrive via queue + tick
         import time as _t
         for _ in range(100):
-            for cb in list(a._after.values()):
-                cb()
-            a._after.clear()
+            a._tick()
             if not a._test_recording and a._test_after is not None:
                 break
             _t.sleep(0.05)
         assert a._test_before is not None and a._test_after is not None
         assert len(a._test_before) == len(a._test_after) > 0
         assert recorded["frames"] == 5 * recorded["sr"]
-        a._play_test(a._test_before)
-        a._play_test(a._test_after)
+        a._play_test(a._test_before, "before")
+        assert "Stop" in a._test_before_btn.kw["text"]
+        a._play_test(a._test_after, "after")  # switches, stops before
         for _ in range(100):
             if len(played) >= 2:
                 break
@@ -1098,3 +1144,479 @@ def test_noise_test_record_play_before_after():
         assert a._test_win is None
     finally:
         app_mod.RNNoise = orig_rn
+
+
+# ---------------------------------------------------------------- new fixes
+def test_worker_threads_use_queues_and_update_check_guard():
+    import time as _t
+    # No worker may call after(): the only self.after( in app.py is
+    # inside the GUI-thread _schedule helper.
+    src = open(os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "app.py"), encoding="utf-8").read()
+    assert src.count("self.after(") == 1
+    a = _make_app()
+    calls = []
+    gate = threading.Event()
+    orig = app_mod.check_update_status
+    def slow_check():
+        calls.append(1)
+        gate.wait(5)
+        return ({"version": "9.9.9", "notes": "x",
+                 "download_url": "https://x.test/s.exe"}, True)
+    app_mod.check_update_status = slow_check
+    try:
+        a._check_update(manual=False)
+        a._check_update(manual=False)   # in-flight: no second thread
+        a._check_update(manual=True)    # upgrades to manual
+        _t.sleep(0.1)
+        assert len(calls) == 1 and a._update_checking
+        assert a._update_info is None   # nothing applied off-thread
+        gate.set()
+        for _ in range(100):
+            a._tick()
+            if a._update_dialog is not None:
+                break
+            _t.sleep(0.02)
+        assert not a._update_checking
+        assert a._update_dialog is not None  # manual result shown
+    finally:
+        gate.set()
+        app_mod.check_update_status = orig
+
+
+def test_single_instance_mutex_called_and_server_timeout():
+    src = open(os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "app.py"), encoding="utf-8").read()
+    assert "setsockopt" not in src and "SO_REUSEADDR" not in src.replace(
+        "No SO_REUSEADDR", "")
+    assert "srv.settimeout(0.5)" in src
+    assert "acquire_single_instance()" in src.split("def _main")[1]
+    notified = []
+    orig_acq = app_mod.acquire_single_instance
+    orig_notify = app_mod.notify_existing_instance
+    orig_app = app_mod.App
+    app_mod.acquire_single_instance = lambda: False
+    app_mod.notify_existing_instance = lambda: notified.append(1) or True
+    app_mod.App = lambda **kw: (_ for _ in ()).throw(
+        AssertionError("second instance must not build a window"))
+    try:
+        app_mod._main()  # mutex held elsewhere: notify + exit
+        assert notified == [1]
+    finally:
+        app_mod.acquire_single_instance = orig_acq
+        app_mod.notify_existing_instance = orig_notify
+        app_mod.App = orig_app
+    # Real instance server: second launch reaches the command queue.
+    import socket as _sock
+    probe = _sock.socket(); probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]; probe.close()
+    orig_port = app_mod.INSTANCE_PORT
+    app_mod.INSTANCE_PORT = port
+    a = _make_app()
+    try:
+        assert a._start_instance_server() is True
+        assert app_mod.notify_existing_instance() is True
+        import time as _t
+        for _ in range(50):
+            a._tick()
+            if a.kw.get("lifted"):
+                break
+            _t.sleep(0.02)
+        assert a.kw.get("lifted")  # "open" command handled
+    finally:
+        a._exit_app()
+        app_mod.INSTANCE_PORT = orig_port
+
+
+def test_tick_finally_reschedules_and_hidden_pauses_meters():
+    a = _make_app()
+    a._handle_update_queue = lambda: (_ for _ in ()).throw(
+        RuntimeError("boom"))
+    before = set(a._after)
+    a._tick()  # must not raise, must reschedule
+    assert set(a._after) - before, "tick not rescheduled after error"
+    del a._handle_update_queue
+    # Hidden: meters/animation paused, queues still drained.
+    a.withdraw()
+    a.in_meter["value"] = 7
+    a.engine.in_level = 1.0
+    phase = a._anim_phase
+    a._tick()
+    a._animate()
+    assert a.in_meter["value"] == 7
+    assert a._anim_phase == phase
+    a._cmd_q.put("open")
+    a._tick()
+    assert a.kw.get("withdrawn") is False
+
+
+def test_after_ids_tracked_and_cancelled_on_exit():
+    a = _make_app()
+    fired = []
+    aid = a._schedule(1000, lambda: fired.append(1))
+    assert aid in a._scheduled_ids and aid in a._after
+    a._exit_app()
+    assert a._scheduled_ids == set()
+    assert aid not in a._after and not fired
+    assert a._anim_id is None and a._tick_id is None
+
+
+def test_restart_failure_full_cleanup():
+    a = _make_app()
+    calls = []
+    orig_act, orig_res = (app_mod.activate_default_mic,
+                          app_mod.restore_default_mic)
+    app_mod.activate_default_mic = lambda prev: (True, {"0": "real"})
+    app_mod.restore_default_mic = lambda prev: calls.append(prev) or True
+    try:
+        a._set_windows_startup = lambda en: True
+        a._start_stop()
+        assert a.running and a._autostart
+        def boom(*args, **kw):
+            raise RuntimeError("Device unavailable -9996")
+        a.engine.start = boom
+        a.in_box.current(1)
+        a._on_mic_selected()
+        _fire_mic(a)  # restart fails
+        assert not a.running
+        assert a.start_btn.kw["text"] == "Start"
+        assert a.start_btn.kw["state"] == "normal"
+        assert calls == [{"0": "real"}]       # default mic restored
+        assert a._autostart is False          # like Stop
+        assert _saved[-1]["autostart"] is False
+        assert a._message_win is not None     # friendly error shown
+    finally:
+        app_mod.activate_default_mic = orig_act
+        app_mod.restore_default_mic = orig_res
+
+
+def test_x_never_clears_autostart_tray_fallback():
+    # Tray-close unchecked: X closes app but keeps autostart.
+    a = _make_app()
+    a._set_windows_startup = lambda en: True
+    a._start_stop()
+    assert a.running and a.win_startup_var.get() is True
+    a.tray_var.set(False)
+    _saved.clear()
+    a._close()
+    assert a.destroyed and not a.running
+    assert _saved[-1]["autostart"] is True       # X != Stop/Exit
+    assert _saved[-1]["windows_startup"] is True
+    # Tray unavailable: X falls back to taskbar minimize, keeps running.
+    b = _make_app()
+    b._set_windows_startup = lambda en: True
+    b._start_stop()
+    b.tray_icon = None
+    b._close()
+    assert not b.destroyed and b.running
+    assert b.kw.get("iconified") is True
+    assert b._autostart is True
+    # Tray Exit is the explicit OFF.
+    b.tray_icon = None
+    _saved.clear()
+    b._exit_app()
+    assert b.destroyed and _saved[-1]["autostart"] is False
+
+
+def test_windows_startup_opt_out_respected():
+    a = _make_app()
+    calls = []
+    a._set_windows_startup = lambda en: calls.append(en) or True
+    # Uncheck before ever starting: Start must not re-enable.
+    a.win_startup_var.set(False)
+    a._on_windows_startup_toggle()
+    a._start_stop()
+    assert a.running and calls == [False]
+    assert a.win_startup_var.get() is False
+    # Stop then Start: opt-out still respected.
+    a._start_stop()
+    a._start_stop()
+    assert a.running and calls == [False, False]
+    assert a.win_startup_var.get() is False
+
+
+def test_start_busy_disables_button_and_shows_starting():
+    a = _make_app()
+    seen = {}
+    orig_start = a.engine.start
+    def capturing(*args, **kw):
+        seen["state"] = a.start_btn.kw.get("state")
+        seen["text"] = a.start_btn.kw.get("text")
+        seen["status"] = a.status.kw.get("text")
+        a._start_stop()  # double-click during busy: ignored
+        return orig_start(*args, **kw)
+    a.engine.start = capturing
+    a._start_stop()
+    assert seen == {"state": "disabled", "text": "Starting…",
+                    "status": "Starting…"}, seen
+    assert a.running and a.start_btn.kw["state"] == "normal"
+    assert a.start_btn.kw["text"] == "Stop"
+
+
+def test_mic_combobox_debounce_collapses_rapid_changes():
+    a = _make_app()
+    starts = []
+    orig_start = a.engine.start
+    a.engine.start = lambda *x, **k: (starts.append(k.get("in_name")),
+                                      orig_start(*x, **k))[1]
+    for pos in (1, 0, 1):
+        a.in_box.current(pos)
+        a._on_mic_selected()
+    assert starts == []  # nothing until debounce fires
+    _fire_mic(a)
+    assert len(starts) == 1 and "Realtek" in starts[0]
+
+
+def test_window_clamp_banner_grow_and_dpi():
+    assert app_mod.enable_dpi_awareness() in (True, False)  # no crash
+    a = _make_app()
+    a.winfo_screenheight = lambda: 600
+    a.winfo_screenwidth = lambda: 800
+    w, h = a._resize_window(480, 820)
+    assert h <= 600 - 72 and w <= 800 - 24
+    a._toggle_advanced()
+    assert int(a.kw["geometry"].split("x")[1]) <= 528
+    a._toggle_advanced()
+    # Update banner grows the window; Skip shrinks it back.
+    b = _make_app()
+    h0 = b._win_h
+    b._update_result({"version": "9.9.9", "notes": "x",
+                      "download_url": "https://x.test/s.exe"},
+                     manual=False, ok=True)
+    assert b._banner_shown and b._win_h == h0 + 48
+    b._skip_update()
+    assert not b._banner_shown and b._win_h == h0
+
+
+def test_settings_defaults_merge_no_crash():
+    m = app_mod.merge_settings
+    assert m(None)["strength"] == 75 and m("junk")["language"] == "en"
+    d = m({"strength": "bad", "bypass": "yes", "theme": "purple",
+           "language": "xx", "input_device_name": 5,
+           "previous_default_mic_ids": "no"})
+    assert d["strength"] == 75 and d["bypass"] is False
+    assert d["theme"] == "light" and d["language"] == "en"
+    assert d["input_device_name"] == ""
+    assert d["previous_default_mic_ids"] == {}
+    assert m({"strength": 250})["strength"] == 100
+    # Opt-out survives relaunch via the persisted marker pair.
+    assert m({"startup_auto_enabled": True,
+              "windows_startup": False})["windows_startup_opt_out"] is True
+    assert m({"startup_auto_enabled": True,
+              "windows_startup": True})["windows_startup_opt_out"] is False
+    # Partial dict from load_settings still constructs the GUI.
+    orig = app_mod.load_settings
+    app_mod.load_settings = lambda: {"strength": 40}
+    try:
+        a = app_mod.App()
+        assert a.strength_var.get() == 40 and a.lang == "en"
+    finally:
+        app_mod.load_settings = orig
+
+
+def test_only_persist_mic_on_explicit_select():
+    a = _make_app()  # auto-detected Hands-Free, nothing saved yet
+    _saved.clear()
+    a._toggle_language()
+    a._toggle_theme()
+    assert _saved[-1]["input_device_name"] == ""  # auto mic not saved
+    a.in_box.current(1)
+    a._on_mic_selected()  # explicit select persists
+    assert "Realtek" in _saved[-1]["input_device_name"]
+    _fire_mic(a)
+    assert a.running
+    assert "Realtek" in _saved[-1]["input_device_name"]
+
+
+def test_save_failure_warns():
+    a = _make_app()
+    orig = app_mod.save_settings
+    app_mod.save_settings = lambda data: False
+    try:
+        assert a._save() is False
+        assert "Could not save" in a.status.kw["text"]
+        assert a.status._mn_role == "orange"
+    finally:
+        app_mod.save_settings = orig
+    assert a._save() is True and a._save_warned is False
+
+
+def test_strength_keyboard_save_and_bypass_status():
+    a = _make_app()
+    binds = a.strength_scale.kw["_binds"]
+    assert "<KeyRelease>" in binds and "<FocusOut>" in binds
+    a.strength_var.set(55)
+    _saved.clear()
+    binds["<KeyRelease>"](None)
+    assert _saved[-1]["strength"] == 55
+    assert a.engine.strength == 0.55
+    a.bypass_var.set(True)
+    a._on_bypass_toggle()
+    assert "Bypass on" in a.status.kw["text"]
+    assert a.status._mn_role == "orange"
+    a.bypass_var.set(False)
+    a._on_bypass_toggle()
+    assert "Bypass off" in a.status.kw["text"]
+
+
+def test_language_retranslates_everything_and_friendly_error():
+    a = _make_app()
+    a._set_windows_startup = lambda en: True
+    a._start_stop()
+    a._open_donate()
+    a._open_noise_test()
+    a._update_result({"version": "9.9.9", "notes": "x",
+                      "download_url": "https://x.test/s.exe"},
+                     manual=True, ok=True)
+    a._toggle_language()  # -> Bangla
+    assert a.lang == "bn"
+    assert "চলছে" in a.status.kw["text"] or "অপেক্ষা" in a.status.kw["text"]
+    assert "ডিফল্ট মাইক" in a.device_info.kw["text"]
+    assert a.donate_win.kw["title"] == a.S("donate_title")
+    assert a.donate_mfs_btn.kw["text"] == a.S("pay_mfs")
+    assert a._test_record_btn.kw["text"] == a.S("test_record")
+    assert a._skip_btn.kw["text"] == "বাদ দাও"
+    labels = [i.text(None) for i in a.tray_icon.menu.items]
+    assert labels[0] == a.S("tray_open") and labels[2] == a.S("tray_exit")
+    assert labels[1] == a.S("stop")  # running
+    # friendly_error: one language only
+    bn = app_mod.friendly_error(Exception("Device unavailable -9996"), "bn")
+    assert "মাইক" in bn and "Refresh" not in bn
+    en = app_mod.friendly_error(Exception("Device unavailable -9996"), "en")
+    assert "Refresh" in en and "মাইক" not in en
+    # Open error dialog re-localizes too.
+    a._show_message(a.S("problem_title"), bn, error=True,
+                    exc=Exception("Device unavailable -9996"))
+    a._toggle_language()  # -> English
+    assert "Refresh" in a._message_text
+    assert a._message_ok_btn.kw["text"] == "Close"
+
+
+def test_noise_test_without_cable_generation_processing_playback():
+    import numpy as _np
+    import time as _t
+    a = _make_app()
+    a.out_devs = [(i, n) for i, n in a.out_devs
+                   if "cable" not in n.lower()]  # no VB-CABLE at all
+    played, stops = [], []
+    app_mod.sd.rec = lambda frames, samplerate=None, channels=1, \
+        device=None, dtype=None: _np.zeros((frames, 1), _np.float32)
+    app_mod.sd.wait = lambda: None
+    app_mod.sd.stop = lambda: stops.append(1)
+    app_mod.sd.play = lambda audio, sr, device=None: played.append(device)
+    orig_rn, orig_proc = app_mod.RNNoise, app_mod.process_recording
+    app_mod.RNNoise = None
+    app_mod.process_recording = lambda x, sr, strength=1.0, denoiser=None: (
+        x.astype(_np.float32), (x * 0.5).astype(_np.float32))
+    orig_default = app_mod.sd.default.device
+    try:
+        a._open_noise_test()
+        a._start_noise_test()  # works without CABLE
+        gen = a._test_generation
+        a._test_q.put(("processing", gen))
+        a._handle_test_queue()
+        assert a._test_processing
+        assert "Cleaning" in a._test_status.kw["text"]
+        # Stale generation result is ignored.
+        a._test_q.put(("done", gen - 1, _np.zeros(3), _np.zeros(3)))
+        a._handle_test_queue()
+        assert a._test_before is None
+        for _ in range(100):
+            a._tick()
+            if a._test_after is not None:
+                break
+            _t.sleep(0.02)
+        assert a._test_after is not None and not a._test_processing
+        # Default output is CABLE -> falls back to real speakers (4).
+        app_mod.sd.default.device = [1, 5]
+        assert a._default_output_device() == 4
+        app_mod.sd.default.device = [1, 4]
+        assert a._default_output_device() == 4  # system default kept
+        # Playback controller: play -> Stop label -> press stops.
+        a._play_test(a._test_before, "before")
+        assert a._test_playing == "before"
+        assert "Stop" in a._test_before_btn.kw["text"]
+        a._play_test(a._test_before, "before")
+        assert a._test_playing is None and stops
+        assert "Before" in a._test_before_btn.kw["text"]
+        # Close invalidates generation.
+        a._close_noise_test()
+        assert a._test_generation > gen
+    finally:
+        app_mod.RNNoise, app_mod.process_recording = orig_rn, orig_proc
+        app_mod.sd.default.device = orig_default
+
+
+def test_donate_singleton_highlight_white_padded_qr():
+    a = _make_app(theme="dark")
+    a._open_donate()
+    win = a.donate_win
+    a._open_donate()  # singleton: same window, lifted
+    assert a.donate_win is win
+    assert a.donate_mfs_btn.kw["bg"] == "#e91e63"      # active
+    assert a.donate_crypto_btn.kw["bg"] != "#e91e63"   # inactive
+    assert a.donate_qr_label.kw["bg"] == "white"       # quiet zone
+    assert a._donate_canvas_size[0] == 336             # 300 + 2*18 pad
+    assert a._donate_canvas_size[1] > 350
+    a.donate_crypto_btn.kw["command"]()
+    assert a.donate_crypto_btn.kw["bg"] == "#e91e63"
+    assert a.donate_mfs_btn.kw["bg"] != "#e91e63"
+    a._toggle_theme()  # highlight + white QR survive theme toggle
+    assert a.donate_crypto_btn.kw["bg"] == "#e91e63"
+    assert a.donate_qr_label.kw["bg"] == "white"
+    a._close_donate()
+    assert a.donate_win is None
+    a._open_donate()
+    assert a.donate_win is not None and a.donate_win is not win
+
+
+def test_update_progress_coalesced_and_cancel_close():
+    import time as _t
+    a = _make_app()
+    a._update_result({"version": "9.9.9", "notes": "x",
+                      "download_url": "https://x.test/s.exe"},
+                     manual=True, ok=True)
+    # Coalesce: 50 progress events -> one paint, latest value.
+    gen = a._update_generation
+    for pct in range(1, 51):
+        a._update_q.put(("progress", gen, pct, 100))
+    paints = []
+    orig_config = a._update_status.config
+    a._update_status.config = lambda **kw: paints.append(kw)
+    a._handle_update_queue()
+    a._update_status.config = orig_config
+    assert len(paints) == 1 and "50%" in paints[0]["text"]
+    # Cancel during download: Skip becomes Cancel, dialog closes,
+    # skip is NOT remembered, late worker error ignored.
+    orig_dl = app_mod.download_update
+    def slow_download(info, progress_cb=None):
+        for i in range(1000):
+            progress_cb(i, 1000)  # raises once cancelled
+            _t.sleep(0.005)
+        return "/tmp/never.exe"
+    app_mod.download_update = slow_download
+    try:
+        _saved.clear()
+        a._start_update_download()
+        assert a._skip_btn.kw["text"] == "Cancel"
+        assert a._skip_btn.kw["state"] == "normal"
+        _t.sleep(0.05)
+        a._skip_update()  # = Cancel while downloading
+        assert a._update_dialog is None
+        assert a._update_downloading is False
+        assert a._banner_shown  # banner stays, skip not remembered
+        assert all(s.get("skipped_update_version") != "9.9.9"
+                   for s in _saved)
+        _t.sleep(0.1)
+        a._tick()  # stale cancelled-worker messages: no crash/dialog
+        assert a._update_dialog is None
+    finally:
+        app_mod.download_update = orig_dl
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(list(globals().items())):
+        if name.startswith("test_"):
+            fn()
+            print("PASS", name)
+    print("All GUI tests passed.")

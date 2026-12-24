@@ -6,9 +6,10 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from engine import (FrameProcessor, JitterBuffer, Resampler, RingBuffer,
-                    load_settings,
-                    match_device, save_settings)
+from engine import (FrameProcessor, HighPass, JitterBuffer, LiveEngine,
+                    Resampler, RingBuffer, VoiceGain, load_settings,
+                    match_device, process_recording, sanitize,
+                    save_settings, soft_limit)
 from rnnoise import FRAME, SR
 
 
@@ -46,13 +47,16 @@ def test_resampler_same_rate_passthrough():
 def test_frame_processor_buffers_partial_chunks():
     p = FrameProcessor(FakeDenoiser(), strength=1.0)
     assert len(p.process(np.ones(100, dtype=np.float32))) == 0
-    out = p.process(np.ones(FRAME, dtype=np.float32))
+    t = np.arange(FRAME) / SR
+    loud = np.sin(2 * np.pi * 440 * t).astype(np.float32)  # RMS 0.71
+    out = p.process(loud)
     assert len(out) == FRAME
     # Fake denoiser halved it; dry floor is the previous frame
-    # (zeros here, aligned with RNNoise's one-frame delay), and
+    # (zeros here, aligned with RNNoise's two-frame delay), and
     # the limiter is identity at this level. Voice gain starts
-    # turning this very loud (RMS 1.0) signal down.
-    assert 0.35 < float(np.mean(out)) < 0.55
+    # turning this very loud signal down fast.
+    rms = float(np.sqrt(np.mean(out.astype(np.float64) ** 2)))
+    assert 0.15 < rms < 0.45, rms
     assert p.vad == 0.9
 
 
@@ -258,7 +262,9 @@ def test_jitter_buffer_primes_stretches_and_repriming():
     jb = JitterBuffer(48000, target_ms=150)  # target 7200
     assert np.all(jb.read(960) == 0)  # priming: silence, not chopped
     jb.write(np.ones(7200, dtype=np.float32) * 0.5)
-    assert np.allclose(jb.read(960), 0.5)
+    out = jb.read(960)
+    assert out[0] == 0  # crossfade-in from silence, no click
+    assert np.allclose(out[128:], 0.5)
     # Drain to a short buffer: stretch instead of silence gap.
     jb.ring.drop(jb.size - 600)
     out = jb.read(960)
@@ -267,7 +273,8 @@ def test_jitter_buffer_primes_stretches_and_repriming():
     jb.read(960)
     assert jb.underruns >= 1 and not jb.primed
     jb.write(np.ones(8000, dtype=np.float32) * 0.25)
-    assert np.allclose(jb.read(960), 0.25)
+    out = jb.read(960)
+    assert np.allclose(out[128:], 0.25)  # fade-in after re-prime
 
 
 def test_bursty_bluetooth_input_no_chopped_voice():
@@ -294,8 +301,10 @@ def test_bursty_bluetooth_input_no_chopped_voice():
 
 def test_agc_boosts_quiet_mic_and_dry_floor_saves_voice():
     class ZeroDenoiser:
+        # RNNoise gating confident speech to silence: VAD says
+        # voice, wet path says nothing. Dry override must save it.
         strength = 1.0
-        last_vad = 0.0
+        last_vad = 0.9
         def process(self, x):
             return np.zeros_like(x)
     quiet = (np.sin(2 * np.pi * 220 * np.arange(48000) / 48000)
@@ -304,9 +313,10 @@ def test_agc_boosts_quiet_mic_and_dry_floor_saves_voice():
     # AGC boosted well past the fake denoiser's halving.
     assert np.sqrt(np.mean(out[-12000:] ** 2)) > 0.02
     # Even if RNNoise gated everything, aligned dry voice passes.
-    out2 = FrameProcessor(ZeroDenoiser(), strength=1.0).process(
-        np.ones(4800, dtype=np.float32) * 0.5)
-    assert np.max(np.abs(out2)) > 0.04
+    t = np.arange(48000) / SR
+    voice = (np.sin(2 * np.pi * 220 * t) * 0.5).astype(np.float32)
+    out2 = FrameProcessor(ZeroDenoiser(), strength=1.0).process(voice)
+    assert np.max(np.abs(out2[-12000:])) > 0.04
 
 
 def test_settings_strength_zero_migration():
@@ -352,14 +362,6 @@ def test_live_stereo_right_channel_voice_both_output_channels():
     finally:
         eng.stop()
         engine_mod.RNNoise = orig
-
-
-if __name__ == "__main__":
-    for name, fn in sorted(list(globals().items())):
-        if name.startswith("test_"):
-            fn()
-            print("PASS", name)
-    print("All tests passed.")
 
 
 def test_on_demand_mic_stays_off_until_app_uses_virtual_mic():
@@ -510,12 +512,17 @@ def test_dry_mix_is_delay_aligned_no_comb_filter():
             self._prev = np.concatenate([self._prev, x])[-2 * FRAME:]
             return out.astype(np.float32)
     clean = _speech_like()
-    # Freeze gain at 1 so only the mix is measured.
+    # Freeze gain at 1 so only the mix is measured. Reference is
+    # the high-passed clean signal: the 75Hz HP is intentional,
+    # comb-filtering from a misaligned dry mix is not.
+    hp = HighPass(SR)
+    reference = np.concatenate([hp.process(clean[i:i + 960])
+                                for i in range(0, len(clean), 960)])
     proc = FrameProcessor(DelayDenoiser(), strength=0.75)
     proc.voice_gain.process_frame = lambda f, vad=None: f
     out = np.concatenate([proc.process(clean[i:i + 960])
                           for i in range(0, len(clean), 960)])
-    assert _distortion_db(clean, out) > 35
+    assert _distortion_db(reference, out) > 35
 
 
 def test_limiter_does_not_distort_normal_voice():
@@ -589,11 +596,444 @@ def test_real_rnnoise_speech_distortion_at_default_strength():
     out = np.concatenate([proc.process(noisy[i:i + 960])
                           for i in range(0, len(noisy), 960)])
     den.close()
+    hp = HighPass(SR)
+    reference = np.concatenate([hp.process(clean[i:i + 960])
+                                for i in range(0, len(clean), 960)])
     # Voice preserved far better than the old comb-filtered mix.
-    assert _distortion_db(clean, out) > 3
+    assert _distortion_db(reference, out) > 3
     # Pause between syllables (0.8-0.95s, gain settled): room
     # noise is clearly quieter despite the natural dry mix.
     a, b = int(0.8 * SR), int(0.95 * SR)
     pause_in = float(np.sqrt(np.mean(noisy[a:b] ** 2)))
     pause_out = float(np.sqrt(np.mean(out[a + 2 * FRAME:b] ** 2)))
     assert pause_out < pause_in * 0.65, (pause_in, pause_out)
+
+
+# ------------------------------------------- engine fixes regression
+def test_sanitize_nan_inf_everywhere():
+    bad = np.array([np.nan, np.inf, -np.inf, 0.5], dtype=np.float32)
+    assert np.array_equal(sanitize(bad),
+                          np.array([0, 0, 0, 0.5], dtype=np.float32))
+    assert np.isfinite(Resampler(16000, 48000).process(
+        np.tile(bad, 400))).all()
+    rb = RingBuffer(16)
+    rb.write(np.tile(bad, 4))
+    assert np.isfinite(rb.read(16)).all()
+    jb = JitterBuffer(48000)
+    jb.write(np.tile(bad, 2000))
+    assert np.isfinite(jb.read(960)).all()
+    vg = VoiceGain()
+    assert np.isfinite(vg.process_frame(np.tile(bad, 120))).all()
+    assert math_isfinite(vg.gain)
+    assert np.isfinite(soft_limit(np.tile(bad, 10))).all()
+    proc = FrameProcessor(FakeDenoiser())
+    assert np.isfinite(proc.process(np.tile(bad, 480))).all()
+    before, after = process_recording(np.tile(bad, 4000), SR,
+                                      denoiser=FakeDenoiser())
+    assert np.isfinite(before).all() and np.isfinite(after).all()
+    # Poisoned AGC state auto-resets instead of staying broken.
+    vg.gain = float("nan")
+    vg.level = float("inf")
+    out = vg.process_frame(np.ones(FRAME, dtype=np.float32) * 0.1)
+    assert np.isfinite(out).all() and math_isfinite(vg.gain)
+
+
+def math_isfinite(v):
+    import math
+    return math.isfinite(v)
+
+
+def test_resampler_polyphase_cached_float32():
+    r1 = Resampler(44100, 48000)
+    r2 = Resampler(44100, 48000)
+    assert r1._bank is r2._bank  # cached/shared, not rebuilt
+    assert r1._bank.dtype == np.float32
+    assert r1._bank.shape[0] == Resampler.PHASES
+    t = np.arange(44100) / 44100
+    x = (np.sin(2 * np.pi * 440 * t) * 0.5).astype(np.float32)
+    out = np.concatenate([r1.process(x[i:i + 441])
+                          for i in range(0, len(x), 441)])
+    assert abs(len(out) - 48000) < 100
+    assert float(np.sqrt(np.mean(out[12000:36000] ** 2))) > 0.3
+    r1.reset()  # reusable after reset, same timing
+    out2 = r1.process(x)
+    assert abs(len(out2) - 48000) < 100
+
+
+def test_jitter_default_prime_70ms_adaptive():
+    jb = JitterBuffer(48000)
+    assert jb.target == int(48000 * 0.070)  # ~70ms, not 150ms
+    assert jb.max_target == int(48000 * 0.180)
+    jb.write(np.ones(jb.target, dtype=np.float32) * 0.5)
+    jb.read(960)
+    assert jb.primed
+    jb.ring.drop(jb.size - 10)
+    jb.read(960)  # real underrun
+    assert jb.underruns == 1 and not jb.primed
+    assert jb.target > jb.base_target  # earned more headroom
+    assert jb.target <= jb.max_target
+
+
+def test_jitter_gradual_drift_trim_crossfaded():
+    jb = JitterBuffer(48000, target_ms=150)  # target 7200
+    t = np.arange(12000) / 48000
+    jb.write((np.sin(2 * np.pi * 220 * t) * 0.5).astype(np.float32))
+    before = jb.size
+    out = jb.read(960)
+    # Gradual: only a few samples trimmed per read, not a big drop.
+    assert 0 < jb.trims <= 20, jb.trims
+    assert before - jb.size == 960 + jb.trims
+    # Crossfaded splice: no sample-to-sample click.
+    assert float(np.max(np.abs(np.diff(out)))) < 0.05
+
+
+def test_match_device_exact_and_longest_no_weak_guess():
+    devs = [(0, "Microphone"), (1, "Microphone (USB Headset)"),
+            (2, "Microphone (USB Headset) Pro")]
+    assert match_device(devs, "Microphone (USB Headset)") == 1
+    assert match_device(devs, "microphone (usb headset)") == 1
+    # Closest/longest substring wins, not the first hit.
+    assert match_device(devs, "Microphone (USB Headset) Pro Max") == 2
+    # Weak overlap must not guess a wrong mic.
+    assert match_device([(0, "Mic"), (1, "Speakers")],
+                        "Microphone (Realtek High Definition)") is None
+    assert match_device([(0, "Headset"), (1, "Speakers")],
+                        "Headset (Airbuds Hands-Free)") is None
+    # Windows-truncated prefix still matches.
+    assert match_device([(0, "Headset (Airbuds Hands"), (1, "Speakers")],
+                        "Headset (Airbuds Hands-Free)") == 0
+
+
+def test_resolve_never_stale_index():
+    class SD:
+        def query_devices(self, index=None):
+            return [
+                {"name": "Speakers", "max_input_channels": 0,
+                 "max_output_channels": 2},
+                {"name": "Microphone (Realtek)",
+                 "max_input_channels": 1, "max_output_channels": 0},
+                {"name": "Headset (Airbuds Hands-Free)",
+                 "max_input_channels": 1, "max_output_channels": 0},
+            ]
+    sd = SD()
+    # Named device present at its new index.
+    assert LiveEngine._resolve(
+        sd, "Headset (Airbuds Hands-Free)", "in", fallback=0) == 2
+    # Named device absent: None, NEVER the stale fallback index
+    # (which now points at Speakers / a different mic).
+    assert LiveEngine._resolve(
+        sd, "USB Mic (Gone)", "in", fallback=1) is None
+    # No name recorded: fallback is all we have.
+    assert LiveEngine._resolve(sd, "", "in", fallback=1) == 1
+
+
+def test_agc_fast_turn_down():
+    vg = VoiceGain()
+    vg.gain = 4.0           # settled on a quiet mic...
+    vg._speech_frames = 500
+    vg.level = 0.02
+    t = np.arange(FRAME) / SR
+    loud = (np.sin(2 * np.pi * 220 * t) * 0.9).astype(np.float32)
+    out = vg.process_frame(loud, vad=0.9)  # ...then a loud frame
+    assert vg.gain < 1.2, vg.gain          # down within one frame
+    assert float(np.max(np.abs(out))) < 1.0  # peak did not clip
+
+
+def test_agc_quiet_speech_vad_override_and_reset():
+    t = np.arange(FRAME) / SR
+    quiet = (np.sin(2 * np.pi * 220 * t) * 0.007).astype(np.float32)
+    vg = VoiceGain()
+    vg.noise_floor = 0.01  # speech sits under the floor gate
+    for _ in range(100):
+        vg.process_frame(quiet, vad=0.95)  # confident voice: adapt
+    assert vg.gain > 2.0, vg.gain
+    vg2 = VoiceGain()
+    vg2.noise_floor = 0.01
+    for _ in range(100):
+        vg2.process_frame(quiet, vad=0.1)  # not voice: hold
+    assert vg2.gain == 1.0
+    vg.reset()
+    assert vg.gain == 1.0 and vg.level == 0.0
+    proc = FrameProcessor(FakeDenoiser())
+    proc.voice_gain.gain = 5.0
+    proc.reset_state()
+    assert proc.gain == 1.0 and proc.vad == 0.0
+
+
+def test_high_pass_75hz():
+    t = np.arange(SR) / SR
+    for freq, lo, hi in ((30, 0.0, 0.25), (440, 0.95, 1.01)):
+        x = (np.sin(2 * np.pi * freq * t) * 0.5).astype(np.float32)
+        hp = HighPass(SR)
+        y = np.concatenate([hp.process(x[i:i + FRAME])
+                            for i in range(0, len(x), FRAME)])
+        ratio = float(np.sqrt(np.mean(y[SR // 2:] ** 2))
+                      / np.sqrt(np.mean(x[SR // 2:] ** 2)))
+        assert lo < ratio < hi, (freq, ratio)
+    hp = HighPass(SR)
+    y = hp.process(np.ones(SR, dtype=np.float32))  # DC removed
+    assert abs(float(y[-1])) < 0.01
+
+
+def test_vad_adaptive_dry_mix_quiet_pause_and_gated_speech():
+    def run(vad):
+        class Zero:
+            strength = 1.0
+            last_vad = vad
+            def process(self, x):
+                return np.zeros_like(x)
+        t = np.arange(SR) / SR
+        voice = (np.sin(2 * np.pi * 220 * t) * 0.5).astype(np.float32)
+        out = FrameProcessor(Zero(), strength=1.0).process(voice)
+        return float(np.sqrt(np.mean(out[-12000:] ** 2)))
+    pause_rms = run(0.0)    # dry leak shrinks in pauses
+    gated_rms = run(0.9)    # dry override saves gated speech
+    assert pause_rms < 0.02, pause_rms
+    assert gated_rms > 5 * pause_rms, (gated_rms, pause_rms)
+
+
+def test_bypass_feeds_denoiser_and_toggle_warm():
+    class Counting:
+        strength = 1.0
+        last_vad = 0.9
+        def __init__(self):
+            self.calls = 0
+        def process(self, x):
+            self.calls += 1
+            return (x * 0.5).astype(np.float32)
+    den = Counting()
+    proc = FrameProcessor(den, strength=1.0, bypass=True)
+    x = np.ones(FRAME * 3, dtype=np.float32) * 0.25
+    out = proc.process(x)
+    assert np.allclose(out, x)      # true bypass out...
+    assert den.calls == 3           # ...but denoiser kept warm
+    proc.set_bypass(False)
+    proc.process(x)
+    assert den.calls == 6
+
+
+def test_frame_processor_auto_reset_on_denoiser_glitch():
+    class Glitchy:
+        strength = 1.0
+        last_vad = float("nan")
+        def __init__(self):
+            self.calls = 0
+            self.reset_calls = 0
+        def process(self, x):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("glitch")
+            return np.full_like(x, np.nan)
+        def reset(self):
+            self.reset_calls += 1
+    den = Glitchy()
+    t = np.arange(FRAME * 4) / SR
+    x = (np.sin(2 * np.pi * 220 * t) * 0.3).astype(np.float32)
+    proc = FrameProcessor(den, strength=1.0)
+    out = proc.process(x)
+    assert np.isfinite(out).all()
+    assert proc.resets >= 1 and den.reset_calls >= 1
+    assert proc.vad == 0.0  # NaN VAD sanitised
+
+
+def test_process_recording_delay_aligned():
+    class DelayDenoiser:
+        strength = 1.0
+        last_vad = 1.0
+        def __init__(self):
+            self._prev = np.zeros(2 * FRAME, dtype=np.float32)
+        def process(self, x):
+            out = np.concatenate([self._prev, x])[:len(x)]
+            self._prev = np.concatenate([self._prev, x])[-2 * FRAME:]
+            return out.astype(np.float32)
+    # Aperiodic signal so correlation has one unambiguous peak.
+    rng = np.random.default_rng(11)
+    env = np.clip(np.sin(2 * np.pi * 3 * np.arange(SR) / SR), 0, 1)
+    x = (rng.standard_normal(SR) * 0.15 * env).astype(np.float32)
+    before, after = process_recording(x, SR, strength=1.0,
+                                      denoiser=DelayDenoiser())
+    assert len(before) == len(after)
+    seg_b = before[12000:36000].astype(np.float64)
+    lags = range(-960, 961, 8)
+    scores = []
+    for lag in lags:
+        seg_a = after[12000 + lag:36000 + lag].astype(np.float64)
+        scores.append(float(np.dot(seg_b, seg_a)))
+    best_lag = list(lags)[int(np.argmax(scores))]
+    assert abs(best_lag) <= 16, best_lag  # aligned, not 960 late
+
+
+def test_atomic_settings_save_failure_keeps_original():
+    import engine as engine_mod
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          ".test-atomic")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "settings.json")
+    try:
+        assert save_settings({"strength": 80}, path=path)
+        real_replace = os.replace
+        def boom(a, b):
+            raise OSError("simulated crash during save")
+        engine_mod.os.replace = boom
+        try:
+            assert save_settings({"strength": 10}, path=path) is False
+        finally:
+            engine_mod.os.replace = real_replace
+        # Original intact, no temp file left behind.
+        assert load_settings(path=path)["strength"] == 80
+        assert os.listdir(folder) == ["settings.json"]
+    finally:
+        for name in os.listdir(folder):
+            os.remove(os.path.join(folder, name))
+        os.rmdir(folder)
+
+
+def test_settings_and_strength_nan_guards():
+    from engine import _clean_settings
+    assert _clean_settings({"strength": float("nan")})["strength"] == 75
+    assert _clean_settings({"strength": float("inf")})["strength"] == 75
+    proc = FrameProcessor(FakeDenoiser(), strength=float("nan"))
+    assert proc.strength == 1.0
+    proc.strength = float("inf")
+    assert proc.strength == 1.0
+
+
+def test_channel_switch_crossfade():
+    eng = LiveEngine()
+    eng.in_sr = SR
+    data = np.zeros((960, 2), dtype=np.float32)
+    data[:, 0] = 0.1   # current channel, quiet
+    data[:, 1] = 1.0   # voice actually on the right
+    out = None
+    for _ in range(5):  # sustained votes, then switch
+        out = eng._select_channel(data.copy())
+    assert eng._in_channel == 1
+    assert abs(float(out[0]) - 0.1) < 0.05   # starts at old channel
+    assert abs(float(out[-1]) - 1.0) < 1e-6  # ends at new channel
+    assert float(np.max(np.abs(np.diff(out)))) < 0.01  # no click
+
+
+def test_watchdog_acts_on_callback_errors_and_status_raises():
+    import time as _time
+    eng, fake_sd, engine_mod, orig = _live_engine_with_fake_sd()
+    try:
+        eng.start(1, 2, in_name="Headset (Airbuds Hands-Free)",
+                  out_name="CABLE Input (VB-Audio Virtual Cable)")
+        eng.processor.voice_gain.gain = 5.0
+        def raiser(msg, ok=True):
+            raise RuntimeError("GUI gone")
+        eng.on_status = raiser  # must not kill the watchdog
+        eng.callback_errors += 10  # callback trouble storm
+        deadline = _time.monotonic() + 4
+        while eng.reconnects < 1 and _time.monotonic() < deadline:
+            _time.sleep(0.05)
+        assert eng.reconnects >= 1, "watchdog ignored callback errors"
+        assert eng._latency_step >= 1  # safer buffering next open
+        assert eng.processor.gain == 1.0  # AGC reset on reconnect
+        assert eng.running
+    finally:
+        eng.stop()
+        engine_mod.RNNoise = orig
+
+
+def test_rnnoise_close_thread_safe_and_dll_kept():
+    try:
+        from rnnoise import RNNoise
+        den = RNNoise(strength=1.0)
+    except Exception:
+        return
+    import threading
+    den2 = RNNoise(strength=1.0)
+    assert den.lib is den2.lib  # DLL handle kept/shared, not reloaded
+    errors = []
+    def work():
+        try:
+            for _ in range(200):
+                den.process_frame(np.zeros(FRAME, dtype=np.float32))
+        except RuntimeError:
+            pass  # closed under us: clean failure, no crash
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for th in threads:
+        th.start()
+    den.close()
+    den.close()  # idempotent
+    for th in threads:
+        th.join()
+    assert not errors
+    try:
+        den.process_frame(np.zeros(FRAME, dtype=np.float32))
+        raise AssertionError("closed RNNoise must not process")
+    except RuntimeError:
+        pass
+    den.reset()  # revives with fresh state
+    out, vad = den.process_frame(
+        np.full(FRAME, np.nan, dtype=np.float32))
+    assert np.isfinite(out).all() and vad == vad  # finite, not NaN
+    den.close()
+    den2.close()
+
+
+def test_demand_probe_caches_endpoint_and_result():
+    import demand
+    import default_mic
+    counts = {"endpoint": 0, "sessions": 0}
+    orig_platform = demand.sys.platform
+    orig_find = default_mic.find_virtual_mic_endpoint_id
+    orig_sessions = demand._list_sessions
+    orig_cache = dict(demand._probe_cache)
+    try:
+        demand.sys.platform = "win32"
+        def fake_find():
+            counts["endpoint"] += 1
+            return "{0.0.1.00000000}.{fake}"
+        def fake_sessions(endpoint_id):
+            counts["sessions"] += 1
+            return [(demand.SESSION_ACTIVE, 424242, False)]
+        default_mic.find_virtual_mic_endpoint_id = fake_find
+        demand._list_sessions = fake_sessions
+        demand._probe_cache.update(
+            {"endpoint_id": None, "endpoint_at": 0.0, "result": None,
+             "result_at": 0.0, "has_result": False})
+        assert demand.virtual_mic_in_use() is True
+        assert demand.virtual_mic_in_use() is True  # 500ms cache
+        assert counts == {"endpoint": 1, "sessions": 1}, counts
+        # Result expires after 500ms; endpoint stays cached (30s).
+        demand._probe_cache["result_at"] -= 1.0
+        assert demand.virtual_mic_in_use() is True
+        assert counts == {"endpoint": 1, "sessions": 2}, counts
+    finally:
+        demand.sys.platform = orig_platform
+        default_mic.find_virtual_mic_endpoint_id = orig_find
+        demand._list_sessions = orig_sessions
+        demand._probe_cache.update(orig_cache)
+
+
+def test_com_init_once_per_thread():
+    import threading
+    import default_mic
+    calls = []
+    class FakeOle:
+        def CoInitializeEx(self, a, b):
+            calls.append(threading.current_thread().name)
+            return 0
+    fake = FakeOle()
+    def run():
+        assert default_mic._ensure_com(fake)
+        assert default_mic._ensure_com(fake)  # second time: no-op
+    t1 = threading.Thread(target=run, name="com-t1")
+    t1.start(); t1.join()
+    assert calls == ["com-t1"], calls
+    t2 = threading.Thread(target=run, name="com-t2")
+    t2.start(); t2.join()
+    assert calls == ["com-t1", "com-t2"], calls
+
+
+if __name__ == "__main__":
+    _tests = [(name, fn) for name, fn in sorted(list(globals().items()))
+              if name.startswith("test_") and callable(fn)]
+    for name, fn in _tests:
+        fn()
+        print("PASS", name)
+    print("All %d tests passed." % len(_tests))
