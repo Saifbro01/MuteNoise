@@ -47,7 +47,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.9.0"
+    APP_VERSION = "1.9.1"
     check_update_status = download_update = launch_installer = None
 
 try:

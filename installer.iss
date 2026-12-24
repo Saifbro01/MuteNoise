@@ -16,7 +16,7 @@
 ; hand for a completely clean removal. See README.
 
 #define MyAppName "MuteNoise"
-#define MyAppVersion "1.9.0"
+#define MyAppVersion "1.9.1"
 #define MyAppPublisher "Saifullah Al Saif"
 #define MyAppURL "https://github.com/Saifbro01/MuteNoise"
 #define MyAppExeName "MuteNoise.exe"
@@ -38,8 +38,8 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ; 64-bit Windows 10/11 only (rnnoise.dll + PyInstaller build are x64).
 ; x64compatible also allows ARM64 Windows running the x64 build.
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 MinVersion=10.0.10240
 OutputDir=dist-installer
 OutputBaseFilename=MuteNoise-Setup
@@ -182,7 +182,7 @@ begin
     if not WizardSilent() then
       MsgBox('MuteNoise ' + Installed + ' is already installed, ' +
         'which is newer than this Setup ({#MyAppVersion}).' + #13#10 +
-        #13#10 + 'Setup will now exit. Uninstall MuteNoise first ' +
+        Chr(13) + Chr(10) + 'Setup will now exit. Uninstall MuteNoise first ' +
         'if you really want the older version.',
         mbError, MB_OK);
     Result := False;
