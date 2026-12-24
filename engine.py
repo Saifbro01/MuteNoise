@@ -248,11 +248,14 @@ class JitterBuffer:
     instead of padding silence, re-prime after a real underrun, and
     trim excess so latency cannot grow without bound.
 
-    Latency: the prime target starts at ~70ms (the old fixed 150ms
-    made conversations feel laggy) and adapts: every stretch or
-    underrun raises it a little (cap ~180ms), stable delivery lets
-    it decay back toward 70ms. A clean wired mic stays near 70ms;
-    a bursty Bluetooth headset earns the headroom it needs.
+    Latency: stability first. The prime target starts at ~150ms
+    (v1.9.x tried 70ms for lower lag; on Bluetooth headsets and
+    older laptops that underran repeatedly and the voice cut out
+    again and again). Every stretch/underrun raises the target
+    quickly (cap ~320ms) and it does NOT decay during a session:
+    decaying back toward a too-small prime caused an endless
+    underrun -> re-prime -> decay -> underrun cycle. ~150ms of
+    buffer is barely noticeable on a call; chopped voice is.
 
     Drift: a fast mic clock is trimmed gradually - a few samples
     per read, crossfaded out of the middle of the block - instead
@@ -266,12 +269,12 @@ class JitterBuffer:
 
     FADE = 128  # crossfade length, samples (~2.7ms @48kHz)
 
-    def __init__(self, sample_rate, target_ms=70, capacity_s=1.0):
+    def __init__(self, sample_rate, target_ms=150, capacity_s=1.0):
         self.sr = int(sample_rate)
         self.base_target = max(256, int(self.sr * target_ms / 1000))
         self.target = self.base_target
         self.max_target = max(self.base_target,
-                              int(self.sr * 0.180))
+                              int(self.sr * 0.320))
         self.ring = RingBuffer(max(int(self.sr * capacity_s),
                                    self.max_target * 2))
         self.primed = False
@@ -281,6 +284,11 @@ class JitterBuffer:
         self.trims = 0
         self._last_sample = 0.0
         self._fade_in = True  # first audio fades in from silence
+        # Samples needed before (re)starting output. Full target
+        # at first; after an underrun only half, so the silence
+        # gap while re-priming is as short as possible while
+        # still rebuilding real headroom.
+        self._prime_needed = self.target
 
     def write(self, x):
         self.ring.write(sanitize(x))
@@ -340,7 +348,7 @@ class JitterBuffer:
         if n <= 0:
             return np.zeros(0, dtype=np.float32)
         if not self.primed:
-            if self.ring.size < self.target:
+            if self.ring.size < self._prime_needed:
                 return np.zeros(n, dtype=np.float32)
             self.primed = True
             self._fade_in = True
@@ -365,13 +373,11 @@ class JitterBuffer:
                 if drop_k > 0:
                     return self._finish(
                         self._read_trimmed(n, drop_k))
-            # Stable delivery: let the adaptive target decay
-            # slowly back toward the low-latency base.
-            if self.target > self.base_target:
-                self.target = max(self.base_target, self.target - 2)
+            # No decay: headroom earned from a bursty device is
+            # kept for the whole session (see class docstring).
             return self._finish(self.ring.read(n))
         avail = size
-        if avail >= max(64, n // 2):
+        if avail >= max(64, n // 4):
             # Short but usable: stretch what we have to fill the
             # block instead of chopping voice with silence. Plain
             # resampling here dropped the pitch by up to an octave
@@ -379,15 +385,16 @@ class JitterBuffer:
             # grains keep the pitch and only lengthen the sound.
             x = self.ring.read(avail)
             self.stretches += 1
-            self._adapt_up(2.5)
+            self._adapt_up(10)
             return self._finish(self._ola_stretch(x, n), fade_in=True)
         # Real underrun (device stall/disconnect): fade out what
         # is left, then re-prime so the next audio is continuous,
         # not chopped. Earn a little more prime headroom.
         self.underruns += 1
         self.reprimes += 1
-        self._adapt_up(5)
+        self._adapt_up(20)
         self.primed = False
+        self._prime_needed = max(n, self.target // 2)
         out = np.zeros(n, dtype=np.float32)
         if avail:
             out[:avail] = self.ring.read(avail)
@@ -438,6 +445,7 @@ class JitterBuffer:
         self.ring.clear()
         self.primed = False
         self.target = self.base_target
+        self._prime_needed = self.target
         self._last_sample = 0.0
         self._fade_in = True
 
@@ -582,13 +590,13 @@ class VoiceGain:
             # clip at the current gain, or a level far above
             # target, pull gain down immediately - still ramped
             # across the frame, so no click.
-            if peak * self.gain > 0.90 and peak > 0:
+            if peak * self.gain > 0.98 and peak > 0:
                 new_gain = min(self.gain, max(self.MIN_GAIN,
                                               0.90 / peak))
                 # Keep the level estimate honest for what follows.
                 self.level = max(self.level, rms)
-            elif want < self.gain * 0.6:
-                new_gain = self.gain + (want - self.gain) * 0.35
+            elif want < self.gain * 0.5:
+                new_gain = self.gain + (want - self.gain) * 0.20
             elif abs(want - self.gain) < 0.10 * self.gain \
                     and not settling:
                 new_gain = self.gain  # deadband: close enough, hold
@@ -675,7 +683,7 @@ class FrameProcessor:
     """
 
     DRY_BASE = 0.10        # dry weight at strength 1, speech present
-    PAUSE_DRY_FACTOR = 0.25
+    PAUSE_DRY_FACTOR = 0.35
     GATED_DRY_MAX = 0.50   # dry override when RNNoise gates speech
 
     def __init__(self, denoiser=None, strength=1.0, bypass=False):
@@ -759,9 +767,9 @@ class FrameProcessor:
         # Quiet-speech gate override: confident voice but the wet
         # path is near-silent compared with the dry voice ->
         # RNNoise is gating real speech; let the dry voice through.
-        if self._vad_smooth > 0.65:
+        if self._vad_smooth > 0.50:
             dry_rms = self._rms(dry_aligned)
-            if dry_rms > 0.004 and self._rms(wet) < 0.30 * dry_rms:
+            if dry_rms > 0.004 and self._rms(wet) < 0.50 * dry_rms:
                 dry_w = max(dry_w, min(self.GATED_DRY_MAX,
                                        base + 0.40 * self._vad_smooth))
         return min(1.0, max(0.0, dry_w))
@@ -818,7 +826,7 @@ class FrameProcessor:
             self.vad = min(1.0, max(0.0, vad))
             # VAD smoothing: fast attack, slow release (hangover)
             # so the dry mix does not pump between syllables.
-            coef = 0.5 if self.vad > self._vad_smooth else 0.08
+            coef = 0.5 if self.vad > self._vad_smooth else 0.06
             self._vad_smooth += (self.vad - self._vad_smooth) * coef
             if not use_denoiser:
                 frames_out.append(boosted)  # fed only to stay warm
@@ -1161,6 +1169,7 @@ class LiveEngine:
         self._last_cb_errors = 0
         self._last_xruns = 0
         self._err_streak = 0
+        self._last_trouble_reconnect = 0.0
 
     def _notify(self, msg, ok=True):
         # A broken GUI status callback must never kill the
@@ -1216,23 +1225,21 @@ class LiveEngine:
                     continue
         return default  # let stream open raise the real error
 
-    # Attempt order matters on real Windows PCs:
-    # 1) 50ms latency, 10ms blocks: lower delay than the old
-    #    80ms/20ms, still several WASAPI periods of headroom.
-    #    If this proves unstable on a given PC the watchdog
-    #    escalates (callback errors / xrun storm) and the next
-    #    open starts from attempt 2 instead.
-    # 2) 80ms latency, 20ms blocks: the previously proven-stable
-    #    setting for Bluetooth HFP + VB-CABLE.
-    # 3) "low" latency, 4) driver defaults, 5) mono fallback for
+    # Attempt order matters on real Windows PCs. Stability first:
+    # v1.9.x opened 50ms/10ms first and voice cut out repeatedly
+    # on Bluetooth + older laptops (xrun storms, jitter underruns).
+    # 1) 100ms latency, 20ms blocks: proven-stable headroom for
+    #    Bluetooth HFP + VB-CABLE on old PCs.
+    # 2) 150ms latency, 20ms blocks: safer still (watchdog
+    #    escalates here after real callback trouble).
+    # 3) driver defaults, 4) "low" latency, 5) mono fallback for
     #    drivers that reject stereo opens (some MME/WDM-KS).
     def _attempts(self, channels, sr):
-        block10 = max(128, int(sr * 0.01))
         block20 = max(128, int(sr * 0.02))
-        attempts = [(0.05, channels, block10),
-                    (0.08, channels, block20),
-                    ("low", channels, block20),
+        attempts = [(0.10, channels, block20),
+                    (0.15, channels, block20),
                     (None, channels, 0),
+                    ("low", channels, block20),
                     (None, 1, 0)]
         step = min(max(int(getattr(self, "_latency_step", 0)), 0),
                    len(attempts) - 1)
@@ -1245,10 +1252,10 @@ class LiveEngine:
         self.out_sr = self._device_sr(sd, out_dev, "out", self.out_channels)
         self._in_res = Resampler(self.in_sr, SR)
         self._out_res = Resampler(SR, self.out_sr)
-        # Jitter buffer: ~70ms adaptive prime absorbs Bluetooth
-        # burst delivery and headset/cable clock drift without
-        # the old fixed 150ms of conversational lag; it earns
-        # more headroom automatically if delivery is bursty.
+        # Jitter buffer: ~150ms prime absorbs Bluetooth burst
+        # delivery and headset/cable clock drift; it earns more
+        # headroom automatically if delivery is bursty and keeps
+        # it for the session (stability over lowest lag).
         self.ring = JitterBuffer(self.out_sr)
 
     def _select_channel(self, data):
@@ -1419,6 +1426,7 @@ class LiveEngine:
             self._last_cb_errors = 0
             self._last_xruns = 0
             self._err_streak = 0
+            self._last_trouble_reconnect = 0.0
             self._in_channel = 0
             self._chan_switch_votes = 0
             self._in_dev, self._out_dev = in_dev, out_dev
@@ -1624,16 +1632,32 @@ class LiveEngine:
                 self._err_streak += 1
             else:
                 self._err_streak = 0
-            trouble = (err_delta >= 5 or self._err_streak >= 3
-                       or xrun_delta >= 20)
+            # Xruns alone NEVER trigger a reconnect: Bluetooth
+            # drivers flag overflow/underflow status constantly
+            # while audio still flows, and reconnecting (streams
+            # closed, buffer re-primed) chops the voice far worse
+            # than the xruns did - that loop was a main cause of
+            # "voice cuts out again and again". Only real callback
+            # exceptions count as trouble, and even then at most
+            # one trouble-reconnect per cooldown window.
+            if xrun_delta >= 50:
+                # Remember for the next natural reconnect only
+                # (one step, not compounding every poll - a demand
+                # reopen must not land on the riskiest attempt).
+                self._latency_step = max(self._latency_step, 1)
+            trouble = (err_delta >= 10 or self._err_streak >= 8)
             if alive and not trouble:
                 backoff = 1.0
                 continue
+            if alive and trouble and \
+                    now - self._last_trouble_reconnect < 20.0:
+                continue  # limping beats a reconnect loop
             if trouble:
                 # Same configuration would likely fail again:
                 # next open uses safer buffering.
                 self._latency_step = min(self._latency_step + 1, 3)
                 self._err_streak = 0
+                self._last_trouble_reconnect = now
             self._notify(
                 "Mic disconnect hoyeche - abar connect korar chesta korchi... "
                 "/ Mic disconnected, reconnecting...", ok=False)

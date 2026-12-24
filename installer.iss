@@ -16,7 +16,7 @@
 ; hand for a completely clean removal. See README.
 
 #define MyAppName "MuteNoise"
-#define MyAppVersion "1.9.2"
+#define MyAppVersion "1.9.3"
 #define MyAppPublisher "Saifullah Al Saif"
 #define MyAppURL "https://github.com/Saifbro01/MuteNoise"
 #define MyAppExeName "MuteNoise.exe"

@@ -71,6 +71,17 @@ def test_gate_brief_probe_failure_while_idle_keeps_mic_off():
     assert gate.update(False, now=9.0) is False
 
 
+def test_default_idle_grace_is_long_enough_for_calls():
+    # 3s grace closed/reopened the mic mid-call when apps flipped
+    # their session inactive briefly; default must be >=10s.
+    gate = DemandGate()
+    assert gate.idle_grace_s >= 10.0
+    assert gate.update(True, now=0.0) is True
+    assert gate.update(False, now=1.0) is True
+    assert gate.update(False, now=9.0) is True   # still on
+    assert gate.update(True, now=9.5) is True    # demand back, no flap
+
+
 def test_probe_returns_none_off_windows():
     if sys.platform != "win32":
         assert virtual_mic_in_use() is None

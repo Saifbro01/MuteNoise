@@ -53,7 +53,12 @@ class DemandGate:
     update(demand, now) -> True when capture should run.
     demand: True / False / None (unknown -> always capture)."""
 
-    def __init__(self, idle_grace_s=3.0, unknown_grace_s=5.0):
+    def __init__(self, idle_grace_s=12.0, unknown_grace_s=5.0):
+        # 12s idle grace (was 3s): call apps flip their capture
+        # session inactive briefly (mute toggles, device switch,
+        # between calls); closing the real mic after only 3s and
+        # reopening it chopped the voice repeatedly. The mic icon
+        # staying ~12s after a call is the cheaper price.
         self.idle_grace_s = float(idle_grace_s)
         self.unknown_grace_s = float(unknown_grace_s)
         self.active = True        # capture running right now

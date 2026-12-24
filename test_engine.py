@@ -386,8 +386,13 @@ def test_on_demand_mic_stays_off_until_app_uses_virtual_mic():
             _time.sleep(0.05)
         assert eng.in_stream is not None and eng.capture_active
         assert not eng.mic_waiting
-        # App stops using it -> after grace, mic closes again.
+        # App stops using it -> after the (now 12s) idle grace,
+        # mic closes again. Backdate the idle start instead of
+        # sleeping through the whole grace in the test.
         demand["value"] = False
+        _time.sleep(0.6)  # watchdog registers idle
+        if eng._gate is not None and eng._gate._idle_since:
+            eng._gate._idle_since -= 30.0
         deadline = _time.monotonic() + 6
         while eng.in_stream is not None and _time.monotonic() < deadline:
             _time.sleep(0.05)
@@ -660,10 +665,14 @@ def test_resampler_polyphase_cached_float32():
     assert abs(len(out2) - 48000) < 100
 
 
-def test_jitter_default_prime_70ms_adaptive():
+def test_jitter_default_prime_150ms_stable_no_decay():
+    # Stability first: 70ms prime underran repeatedly on Bluetooth
+    # (voice cut out again and again), so default is 150ms, cap
+    # 320ms, earned headroom never decays within a session, and
+    # re-prime after an underrun needs only half the target.
     jb = JitterBuffer(48000)
-    assert jb.target == int(48000 * 0.070)  # ~70ms, not 150ms
-    assert jb.max_target == int(48000 * 0.180)
+    assert jb.target == int(48000 * 0.150)
+    assert jb.max_target == int(48000 * 0.320)
     jb.write(np.ones(jb.target, dtype=np.float32) * 0.5)
     jb.read(960)
     assert jb.primed
@@ -672,6 +681,56 @@ def test_jitter_default_prime_70ms_adaptive():
     assert jb.underruns == 1 and not jb.primed
     assert jb.target > jb.base_target  # earned more headroom
     assert jb.target <= jb.max_target
+    earned = jb.target
+    # Half-target is enough to re-prime (short silence gap)...
+    jb.write(np.ones(jb.target // 2 + 960, dtype=np.float32) * 0.5)
+    out = jb.read(960)
+    assert jb.primed and np.max(np.abs(out)) > 0.1
+    # ...and stable reads never decay the earned target away.
+    for _ in range(50):
+        jb.write(np.ones(960, dtype=np.float32) * 0.5)
+        jb.read(960)
+    assert jb.target == earned
+
+
+def test_default_buffer_survives_200ms_bluetooth_bursts():
+    """Default settings, input in 200ms bursts (bad Bluetooth):
+    after priming there must be no silent (cut-out) blocks."""
+    jb = JitterBuffer(48000)
+    blocks = []
+    for tick in range(250):  # 5s of 20ms output ticks
+        if tick % 10 == 0:  # 200ms burst, then silence from device
+            jb.write(np.ones(9600, dtype=np.float32) * 0.5)
+        blocks.append(jb.read(960))
+    rms = [float(np.sqrt(np.mean(b ** 2))) for b in blocks]
+    silent = sum(1 for v in rms[20:] if v < 0.02)
+    assert silent == 0, (silent, jb.underruns, jb.stretches)
+
+
+def test_stream_attempts_stability_first():
+    eng = LiveEngine()
+    attempts = eng._attempts(2, 48000)
+    # 100ms/20ms first - never the 50ms/10ms that cut out.
+    assert attempts[0] == (0.10, 2, 960), attempts
+    assert attempts[1] == (0.15, 2, 960), attempts
+    assert all(a[0] != 0.05 for a in attempts)
+
+
+def test_watchdog_xrun_storm_does_not_reconnect():
+    """Bluetooth xrun status flags while audio flows must not
+    trigger a reconnect loop (that chopped the voice)."""
+    import time as _time
+    eng, fake_sd, engine_mod, orig = _live_engine_with_fake_sd()
+    try:
+        eng.start(1, 2, in_name="Headset (Airbuds Hands-Free)",
+                  out_name="CABLE Input (VB-Audio Virtual Cable)")
+        eng.xruns += 500  # xrun storm, streams still alive
+        _time.sleep(1.2)
+        assert eng.reconnects == 0, "xrun storm caused reconnect"
+        assert eng.running
+    finally:
+        eng.stop()
+        engine_mod.RNNoise = orig
 
 
 def test_jitter_gradual_drift_trim_crossfaded():
@@ -789,7 +848,9 @@ def test_vad_adaptive_dry_mix_quiet_pause_and_gated_speech():
     pause_rms = run(0.0)    # dry leak shrinks in pauses
     gated_rms = run(0.9)    # dry override saves gated speech
     assert pause_rms < 0.02, pause_rms
-    assert gated_rms > 5 * pause_rms, (gated_rms, pause_rms)
+    # >3.5x (was 5x): pause dry floor raised so voice is never
+    # gated to near-silence between syllables (cut-out reports).
+    assert gated_rms > 3.5 * pause_rms, (gated_rms, pause_rms)
 
 
 def test_bypass_feeds_denoiser_and_toggle_warm():
