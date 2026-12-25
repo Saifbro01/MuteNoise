@@ -18,17 +18,17 @@ updates** button always shows the dialog again.
    - `installer.iss` → `MyAppVersion`
    - `version_info.txt` → `filevers`/`prodvers` tuples **and** the
      `FileVersion`/`ProductVersion` strings (e.g. `(1, 9, 0, 0)`
-     and `'1.9.3.0'`)
+     and `'2.0.0.0'`)
 2. Run tests: `python test_updater.py && python test_default_mic.py && python test_demand.py && python test_app_gui.py && python test_engine.py`
 3. Push the code to `main`.
 4. Create a version tag and push it, e.g.:
    ```
-   git tag v1.9.3
-   git push origin v1.9.3
+   git tag v2.0.0
+   git push origin v2.0.0
    ```
-   (Or on github.com: Releases → Draft a new release → tag `v1.9.3`.)
+   (Or on github.com: Releases → Draft a new release → tag `v2.0.0`.)
    The tag must be strict `vX.Y.Z` — pre-release tags such as
-   `v1.9.3-beta` are ignored by installed apps on purpose.
+   `v2.0.0-beta` are ignored by installed apps on purpose.
 5. The **Build MuteNoise** workflow builds `MuteNoise-Setup.exe` +
    portable `MuteNoise.exe` and attaches them to the GitHub Release
    automatically (tag builds only). The installer asset must keep
@@ -44,7 +44,7 @@ updates** button always shows the dialog again.
 
 ## Notes
 
-- Tag must match `APP_VERSION` (`v1.9.3` tag ⇔ `APP_VERSION = "1.9.3"`),
+- Tag must match `APP_VERSION` (`v2.0.0` tag ⇔ `APP_VERSION = "2.0.0"`),
   otherwise apps will keep offering / never offer the update.
 - Pre-releases and drafts are ignored by the update check, as are
   non-`vX.Y.Z` tags. A release without an exact

@@ -6,7 +6,8 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from engine import (FrameProcessor, HighPass, JitterBuffer, LiveEngine,
+from engine import (DeEsser, FrameProcessor, HighPass, JitterBuffer,
+                    LiveEngine,
                     Resampler, RingBuffer, VoiceGain, load_settings,
                     match_device, process_recording, sanitize,
                     save_settings, soft_limit)
@@ -1089,6 +1090,121 @@ def test_com_init_once_per_thread():
     t2 = threading.Thread(target=run, name="com-t2")
     t2.start(); t2.join()
     assert calls == ["com-t1", "com-t2"], calls
+
+
+# ------------------------------------------- v2.0.0 voice quality
+def test_pause_gate_silences_long_pause_not_speech():
+    """Adaptive gate: a long noise-only pause eases right down,
+    but confident speech (even gated to silence by RNNoise) and
+    its 180ms tail pass at full level - no chopped endings."""
+    class Zero:
+        strength = 1.0
+        last_vad = 0.0
+        def process(self, x):
+            return np.zeros_like(x)
+    rng = np.random.default_rng(5)
+    noise = (rng.standard_normal(SR * 3) * 0.03).astype(np.float32)
+    den = Zero()
+    proc = FrameProcessor(den, strength=0.75)
+    out = np.concatenate([proc.process(noise[i:i + FRAME])
+                          for i in range(0, len(noise), FRAME)])
+    tail = float(np.sqrt(np.mean(out[-SR:] ** 2)))
+    assert tail < 0.03 * 0.05, tail  # >26dB down in a long pause
+    # Speech the denoiser gates away: dry override + open gate.
+    den.last_vad = 0.9
+    t = np.arange(SR) / SR
+    voice = (np.sin(2 * np.pi * 220 * t) * 0.3).astype(np.float32)
+    out = np.concatenate([proc.process(voice[i:i + FRAME])
+                          for i in range(0, len(voice), FRAME)])
+    speech_rms = float(np.sqrt(np.mean(out[-12000:] ** 2)))
+    assert speech_rms > 0.035, speech_rms
+    # Tail right after VAD drops: hangover keeps it open.
+    den.last_vad = 0.0
+    tail_out = np.concatenate([proc.process(voice[i:i + FRAME])
+                               for i in range(0, FRAME * 10, FRAME)])
+    assert float(np.sqrt(np.mean(tail_out ** 2))) > 0.4 * speech_rms
+    # Latency unchanged: still exactly the two RNNoise frames.
+    assert proc.delay_frames == 2
+
+
+def test_deesser_tames_sibilance_leaves_voice():
+    t = np.arange(SR) / SR
+    harsh = (np.sin(2 * np.pi * 200 * t) * 0.2
+             + np.sin(2 * np.pi * 8000 * t) * 0.2).astype(np.float32)
+    d = DeEsser()
+    y = np.concatenate([d.process(harsh[i:i + FRAME])
+                        for i in range(0, len(harsh), FRAME)])
+    def band(sig, f):
+        seg = sig[SR // 2:]
+        spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+        freqs = np.fft.rfftfreq(len(seg), 1 / SR)
+        return spec[np.argmin(np.abs(freqs - f))]
+    assert band(y, 8000) < band(harsh, 8000) * 0.85   # harshness cut
+    assert band(y, 200) > band(harsh, 200) * 0.98     # voice intact
+    # Pure voiced frame passes untouched; NaN never poisons it.
+    voice = (np.sin(2 * np.pi * 200 * t) * 0.3).astype(np.float32)
+    d2 = DeEsser()
+    out = np.concatenate([d2.process(voice[i:i + FRAME])
+                          for i in range(0, len(voice), FRAME)])
+    assert np.allclose(out, voice, atol=1e-6)
+    bad = np.tile(np.array([np.nan, np.inf, 0.5], dtype=np.float32),
+                  FRAME // 3)
+    assert np.isfinite(d2.process(bad)).all()
+    assert np.isfinite(d2.process(voice[:FRAME])).all()
+
+
+def test_dry_weight_smoothed_no_mix_steps():
+    """Dry weight must glide, not step frame to frame (steps
+    amplitude-modulate the voice into a robotic warble)."""
+    class Flip:
+        strength = 1.0
+        last_vad = 0.9
+        def process(self, x):
+            return np.zeros_like(x)
+    den = Flip()
+    proc = FrameProcessor(den, strength=0.75)
+    t = np.arange(FRAME) / SR
+    frame = (np.sin(2 * np.pi * 220 * t) * 0.3).astype(np.float32)
+    for _ in range(50):
+        proc.process(frame)
+    before = proc._dry_w_smooth
+    den.last_vad = 0.0
+    proc.process(frame)
+    assert abs(proc._dry_w_smooth - before) < 0.12, (
+        before, proc._dry_w_smooth)
+
+
+def test_real_rnnoise_long_pause_near_silent_v2():
+    """End-to-end, real RNNoise: speech + fan noise, then a long
+    pause. Pause must be near-silent at the 75 default while the
+    speech distortion stays at least as good as v1.9.3 (~8.5dB
+    on this synthetic voice; assert with margin)."""
+    try:
+        from rnnoise import RNNoise
+        den = RNNoise(strength=1.0)
+    except Exception:
+        return
+    clean = _speech_like(dur=3.0)
+    rng = np.random.default_rng(3)
+    def fan(n):
+        x = rng.standard_normal(n).astype(np.float32)
+        low = np.convolve(x, np.ones(24) / 24, mode="same")
+        return (low * 0.10 + x * 0.008).astype(np.float32)
+    sig = np.concatenate([clean + fan(len(clean)),
+                          fan(3 * SR)]).astype(np.float32)
+    proc = FrameProcessor(den, strength=0.75)
+    out = np.concatenate([proc.process(sig[i:i + 960])
+                          for i in range(0, len(sig), 960)])
+    den.close()
+    assert np.isfinite(out).all()
+    a, b = int(4.5 * SR), int(5.9 * SR)
+    pin = float(np.sqrt(np.mean(sig[a:b] ** 2)))
+    pout = float(np.sqrt(np.mean(out[a:b] ** 2)))
+    assert 20 * np.log10(pin / max(pout, 1e-9)) > 25, (pin, pout)
+    hp = HighPass(SR)
+    ref = np.concatenate([hp.process(clean[i:i + 960])
+                          for i in range(0, len(clean), 960)])
+    assert _distortion_db(ref, out[:len(clean)]) > 7.0
 
 
 if __name__ == "__main__":

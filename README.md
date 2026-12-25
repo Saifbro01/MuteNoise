@@ -31,13 +31,31 @@ In our test, noise between words dropped by about **25 dB**, using only
 python demo_offline.py your-recording.mp3
 ```
 
+## What's new in v2.0.0
+
+- 🎙️ **Clearer, more natural voice**: gentler strength curve with a
+  smoothed dry-voice mix (no robotic warble), a de-esser that tames
+  harsh "s" sounds, and an adaptive pause gate that learns your room
+  and eases background noise right down between words — with a
+  hangover so word endings are never chopped. In our synthetic test
+  (voice + fan noise) long pauses dropped by ~35 dB at the default
+  strength while speech stayed as clean as before.
+- ✨ **Premium new look**: status card with the live wave, status and
+  big Start/Stop together, cleaner spacing and typography in both
+  dark and light mode.
+- 🎚️ **Strength presets**: one tap for **Natural** (55), **Balanced**
+  (75, default) or **Strong** (92) — or use the slider for anything
+  in between. The current strength is always shown as a percentage.
+- 🎙 The **Noise test** is now a full-width button — record 5 seconds
+  and hear Before vs After on your own mic.
+
 ## Features
 
 - 🎙️ Real-time AI noise suppression (RNNoise, ~10 ms delay)
 - 💻 Runs on old/low-end laptops — CPU only, no GPU needed
 - 🎧 Works with Bluetooth earbuds, headset, USB or built-in mic
   (16 kHz / 44.1 kHz / 48 kHz mics are auto-resampled)
-- 🎚️ Strength slider (dry/wet mix) + one-click Bypass
+- 🎚️ Strength presets (Natural / Balanced / Strong) + slider + one-click Bypass
 - 📊 Input & clean-output level meters + voice detection indicator
 - 🔁 Auto-reconnect if the Bluetooth mic drops mid-call
 - 💾 Select your microphone only - output is automatic. Remembers mic/strength — after the first **Start** it

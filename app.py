@@ -1,8 +1,7 @@
 """MuteNoise - live mic noise suppression for any Windows PC.
 
-Mic -> RNNoise (AI) -> VB-CABLE Input (virtual mic).
-Zoom/Discord/Meet-e mic hishebe "CABLE Output" select korte hobe.
-Run: python app.py   (age README poro / read README first)
+Mic -> RNNoise (AI) -> VB-CABLE Input (virtual mic), shown to
+call apps as "Mute Noise Microphone". Run: python app.py
 """
 import base64
 import io
@@ -47,7 +46,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "1.9.3"
+    APP_VERSION = "2.0.0"
     check_update_status = download_update = launch_installer = None
 
 try:
@@ -87,6 +86,9 @@ STRINGS = {
         "auto_fail": "অটো চালু হলো না। মাইক কানেক্ট করে আবার বেছে নাও।",
         "strength": "নয়েজ কমানোর লেভেল:",
         "strength_hint": "৭৫% স্বাভাবিক ভয়েসের জন্য। শব্দ বেশি হলে বাড়াও, রোবটের মতো শোনালে কমাও।",
+        "preset_natural": "স্বাভাবিক", "preset_balanced": "মাঝারি",
+        "preset_strong": "শক্তিশালী",
+        "clean_level": "পরিষ্কার ভয়েসের মাত্রা",
         "advanced": "বিস্তারিত",
         "mic_label": "মাইক্রোফোন বেছে নাও:",
         "virtual_mic": "ডিফল্ট মাইক হবে: Mute Noise Microphone (CABLE Output)",
@@ -159,6 +161,9 @@ STRINGS = {
         "auto_fail": "Auto-start failed. Connect your mic and select it again.",
         "strength": "Noise suppression strength:",
         "strength_hint": "75% keeps your voice natural. Raise it for more noise removal, lower it if you sound robotic.",
+        "preset_natural": "Natural", "preset_balanced": "Balanced",
+        "preset_strong": "Strong",
+        "clean_level": "Clean voice level",
         "advanced": "Advanced",
         "mic_label": "Select microphone:",
         "virtual_mic": "Becomes default mic: Mute Noise Microphone (CABLE Output)",
@@ -475,9 +480,9 @@ class App(tk.Tk):
         self._test_status_state = None
         self._update_status_state = None
         self._wave_items = None
-        self._win_w, self._win_h = 440, 530
-        self._resize_window(440, 530)
-        self.minsize(*self._clamp_size(420, 510))
+        self._win_w, self._win_h = 440, 650
+        self._resize_window(440, 650)
+        self.minsize(*self._clamp_size(420, 600))
         # Theme first, before any widget exists: no white flash and
         # even the missing-library screen follows dark/light.
         try:
@@ -523,19 +528,26 @@ class App(tk.Tk):
         # and meters live behind the Advanced toggle below.
         self.title_label = tk.Label(
             self, text="MuteNoise", font=("Segoe UI", 20, "bold"))
-        self.title_label.pack(pady=(14, 0))
-        self.subtitle_label = tk.Label(self, text="")
-        self.subtitle_label.pack()
+        self.title_label.pack(pady=(10, 0))
+        self.subtitle_label = tk.Label(
+            self, text="", font=("Segoe UI", 10))
+        self.subtitle_label.pack(pady=(1, 0))
         self.version_label = tk.Label(
             self, text=f"v{APP_VERSION}",
             font=("Segoe UI", 8))
-        self.version_label.pack()
+        self.version_label.pack(pady=(1, 0))
+        # Hero/status card: live wave, status, device line and the
+        # one big Start/Stop button on a panel surface, so the
+        # state of the app reads at a glance in both themes.
+        self.hero_card = tk.Frame(self)
+        self.hero_card._mn_surface = "panel"
+        self.hero_card.pack(fill="x", padx=14, pady=(8, 4))
         # Animated header: gentle sound-wave bars + a sweeping strand.
         # Redrawn ~16x/sec on a small canvas - negligible CPU, and the
         # bars grow with the live clean-voice level while running.
         self.wave_canvas = tk.Canvas(
-            self, height=54, highlightthickness=0, bd=0)
-        self.wave_canvas.pack(fill="x", padx=14, pady=(8, 2))
+            self.hero_card, height=52, highlightthickness=0, bd=0)
+        self.wave_canvas.pack(fill="x", padx=10, pady=(8, 0))
         # Hidden until a newer GitHub Release is found.
         self._update_info = None
         self._update_q = queue.Queue()
@@ -545,57 +557,98 @@ class App(tk.Tk):
         self.update_btn = tk.Button(
             self, text="", font=("Segoe UI", 10, "bold"),
             bg="#1565c0", fg="white", activebackground="#0d47a1",
-            activeforeground="white", command=self._open_update)
+            activeforeground="white", relief="flat", bd=0,
+            cursor="hand2", command=self._open_update)
 
+        self.status = tk.Label(self.hero_card, text="",
+                               font=("Segoe UI", 10),
+                               wraplength=380, justify="center")
+        self.status._mn_role = "muted"
+        self.status._mn_surface = "panel"
+        self.status.pack(padx=12, pady=(4, 0))
+        self.device_info = tk.Label(self.hero_card, text="",
+                                    font=("Segoe UI", 9),
+                                    wraplength=380, justify="center")
+        self.device_info._mn_surface = "panel"
+        self.device_info.pack(padx=12, pady=(2, 0))
         self.start_btn = tk.Button(
-            self, text="Start", width=18, height=2,
+            self.hero_card, text="Start", height=1,
             font=("Segoe UI", 16, "bold"), bg="#1a9e4b", fg="white",
             activebackground="#157a39", activeforeground="white",
+            relief="flat", bd=0, cursor="hand2",
             command=self._start_stop)
-        self.start_btn.pack(pady=(16, 6))
+        self.start_btn.pack(fill="x", padx=12, pady=(8, 10), ipady=7)
 
-        self.status = tk.Label(self, text="",
-                               wraplength=400, justify="center")
-        self.status._mn_role = "muted"
-        self.status.pack(padx=14, pady=4)
-        self.device_info = tk.Label(self, text="",
-                                    font=("Segoe UI", 9),
-                                    wraplength=400, justify="center")
-        self.device_info.pack(padx=14, pady=2)
-        self.mic_label_w = tk.Label(self, text="")
-        self.mic_label_w.pack(anchor="w", **pad)
+        self.mic_label_w = tk.Label(
+            self, text="", font=("Segoe UI", 10, "bold"))
+        self.mic_label_w.pack(anchor="w", padx=14, pady=(6, 2))
         self.in_box = ttk.Combobox(self, state="readonly")
-        self.in_box.pack(fill="x", **pad)
+        self.in_box.pack(fill="x", padx=14, pady=(0, 4))
         self.in_box.bind("<<ComboboxSelected>>", self._on_mic_selected)
 
-        self.strength_label = tk.Label(self, text="")
-        self.strength_label.pack(anchor="w", **pad)
+        strength_row = tk.Frame(self)
+        strength_row.pack(fill="x", padx=14, pady=(6, 0))
+        self.strength_label = tk.Label(
+            strength_row, text="", font=("Segoe UI", 10, "bold"))
+        self.strength_label.pack(side="left")
+        self.strength_value_label = tk.Label(
+            strength_row, text="", font=("Segoe UI", 11, "bold"))
+        self.strength_value_label._mn_role = "green"
+        self.strength_value_label.pack(side="right")
+        # One-tap presets: Natural keeps the most real voice,
+        # Balanced is the default, Strong for very noisy rooms.
+        # The slider below still allows any value in between.
+        preset_row = tk.Frame(self)
+        preset_row.pack(fill="x", padx=14, pady=(4, 0))
+        self.preset_btns = []
+        for value, key in ((55, "preset_natural"),
+                           (75, "preset_balanced"),
+                           (92, "preset_strong")):
+            btn = tk.Button(
+                preset_row, text="", font=("Segoe UI", 10, "bold"),
+                relief="flat", bd=0, cursor="hand2",
+                command=lambda v=value: self._set_preset(v))
+            btn._mn_preset_key = key
+            btn.pack(side="left", expand=True, fill="x", padx=3, ipady=3)
+            self.preset_btns.append((value, btn))
         self.strength_var = tk.DoubleVar(value=float(self.settings["strength"]))
         scale = tk.Scale(self, from_=0, to=100, orient="horizontal",
-                         variable=self.strength_var,
+                         variable=self.strength_var, showvalue=False,
                          command=lambda _v: self._apply(save=False))
         self.strength_scale = scale
-        scale.pack(fill="x", **pad)
+        scale.pack(fill="x", padx=14, pady=(2, 0))
         # Save once when the slider is released, not on every tick.
         scale.bind("<ButtonRelease-1>", lambda _e: self._save())
         # Keyboard adjustment (arrows/Home/End/PageUp/PageDown) has no
         # button-release: apply + save on key release / focus out too.
         scale.bind("<KeyRelease>", lambda _e: self._apply(save=True))
         scale.bind("<FocusOut>", lambda _e: self._save())
-        self.hint_label = tk.Label(self, text="")
-        self.hint_label.pack(anchor="w", **pad)
+        self.hint_label = tk.Label(
+            self, text="", font=("Segoe UI", 9),
+            wraplength=380, justify="left")
+        self.hint_label.pack(anchor="w", padx=14, pady=(0, 2))
+        self.clean_level_label = tk.Label(
+            self, text="", font=("Segoe UI", 9))
+        self.clean_level_label._mn_role = "muted"
+        self.clean_level_label.pack(anchor="w", padx=14, pady=(2, 0))
         self.simple_meter = ttk.Progressbar(self, maximum=100)
         self.simple_meter.pack(fill="x", padx=14, pady=(2, 6))
         self._test_win = None
         self._test_before = None
         self._test_after = None
         self._test_recording = False
-        self.test_btn = tk.Button(self, text="",
-                                  command=self._open_noise_test)
-        self.test_btn.pack(padx=14, pady=(0, 2))
+        # Noise test is the fastest way to hear the difference:
+        # full-width accent button, impossible to miss.
+        self.test_btn = tk.Button(
+            self, text="", font=("Segoe UI", 11, "bold"),
+            bg="#1565c0", fg="white", activebackground="#0d47a1",
+            activeforeground="white", relief="flat", bd=0,
+            cursor="hand2", command=self._open_noise_test)
+        self.test_btn._mn_accent = True
+        self.test_btn.pack(fill="x", padx=14, pady=(0, 2), ipady=4)
 
         bottom = tk.Frame(self)
-        bottom.pack(side="bottom", fill="x", padx=14, pady=10)
+        bottom.pack(side="bottom", fill="x", padx=14, pady=(4, 8))
         self.donate_btn = tk.Button(
             bottom, text="", font=("Segoe UI", 11, "bold"),
             bg="#e91e63", fg="white", activebackground="#c2185b",
@@ -614,7 +667,7 @@ class App(tk.Tk):
         self.advanced_btn = tk.Button(
             self, text="Advanced / Bistarito +", relief="flat",
             command=self._toggle_advanced)
-        self.advanced_btn.pack(pady=(8, 4))
+        self.advanced_btn.pack(pady=(2, 2))
 
         # ---- Advanced view (hidden until toggled) ----
         adv = tk.Frame(self)
@@ -1134,6 +1187,10 @@ class App(tk.Tk):
             self._set_status("status_off", role="muted")
         # raw engine status text is left as-is (not ours to translate)
         self.strength_label.config(text=self.S("strength"))
+        for _value, btn in getattr(self, "preset_btns", []):
+            btn.config(text=self.S(btn._mn_preset_key))
+        self.clean_level_label.config(text=self.S("clean_level"))
+        self._refresh_strength_ui()
         self.hint_label.config(text=self.S("strength_hint"))
         self.advanced_btn.config(
             text=self.S("advanced") + (" -" if self.advanced_open else " +"))
@@ -1433,7 +1490,7 @@ class App(tk.Tk):
                 if w is root:
                     continue
                 try:
-                    if id(w) in keep:
+                    if id(w) in keep or getattr(w, "_mn_accent", False):
                         # Accent colour stays; kill white raised
                         # edges / focus ring / pale disabled text.
                         w.config(relief="flat", bd=0,
@@ -1483,7 +1540,9 @@ class App(tk.Tk):
                         role = getattr(w, "_mn_role", None)
                         if role not in t:
                             role = "muted" if id(w) in muted else "fg"
-                        w.config(bg=t["bg"], fg=t[role],
+                        surface = t["panel"] if getattr(
+                            w, "_mn_surface", None) == "panel" else t["bg"]
+                        w.config(bg=surface, fg=t[role],
                                  highlightthickness=0, bd=0)
                 except Exception:
                     pass
@@ -1574,6 +1633,10 @@ class App(tk.Tk):
             self._highlight_donate_buttons()
         except Exception:
             pass
+        try:
+            self._refresh_presets()
+        except Exception:
+            pass
 
     # ------------------------------------------------------------ animation
     def _animate(self):
@@ -1602,7 +1665,7 @@ class App(tk.Tk):
             width = 0
         if not width or width < 50:
             width = 412
-        height = 54
+        height = 52
         mid = height / 2
         self._anim_phase += 0.18
         level = 0.0
@@ -1611,7 +1674,7 @@ class App(tk.Tk):
                 level = min(1.0, float(self.engine.out_level) * 3.0)
             except Exception:
                 level = 0.0
-        bars = 36
+        bars = 40
         if not self._wave_items:
             bar_ids = [c.create_line(0, mid, 0, mid, width=3,
                                      capstyle="round")
@@ -2043,13 +2106,13 @@ class App(tk.Tk):
         if self.advanced_open:
             self.advanced_frame.pack(fill="x")
             self.advanced_btn.config(text=self.S("advanced") + " -")
-            self._resize_window(480, 820 + banner)
+            self._resize_window(480, 930 + banner)
             self.minsize(*self._clamp_size(440, 700))
         else:
             self.advanced_frame.pack_forget()
             self.advanced_btn.config(text=self.S("advanced") + " +")
-            self._resize_window(440, 530 + banner)
-            self.minsize(*self._clamp_size(420, 510))
+            self._resize_window(440, 650 + banner)
+            self.minsize(*self._clamp_size(420, 600))
 
     @staticmethod
     def _auto_pos(devs, prefers, saved_name, avoid=None, saved_first=False,
@@ -2171,8 +2234,52 @@ class App(tk.Tk):
     def _apply(self, save=False):
         self.engine.set_strength(self.strength_var.get() / 100.0)
         self.engine.set_bypass(self.bypass_var.get())
+        self._refresh_strength_ui()
         if save:
             self._save()
+
+    def _set_preset(self, value):
+        """One-tap strength preset (Natural/Balanced/Strong)."""
+        self.strength_var.set(float(value))
+        self._apply(save=True)
+
+    def _refresh_strength_ui(self):
+        try:
+            value = int(round(float(self.strength_var.get())))
+        except Exception:
+            value = 75
+        try:
+            self.strength_value_label.config(text=f"{value}%")
+        except Exception:
+            pass
+        self._refresh_presets()
+
+    def _refresh_presets(self):
+        """Highlight the preset nearest the current strength (when
+        close to it); inactive presets follow the theme."""
+        t = THEMES[getattr(self, "theme", "light")]
+        try:
+            value = float(self.strength_var.get())
+        except Exception:
+            value = 75.0
+        for preset, btn in getattr(self, "preset_btns", []):
+            try:
+                if abs(value - preset) <= 7:
+                    btn._mn_accent = True
+                    btn.config(bg="#1a9e4b", fg="white",
+                               activebackground="#157a39",
+                               activeforeground="white",
+                               relief="flat", bd=0,
+                               highlightthickness=0)
+                else:
+                    btn._mn_accent = False
+                    btn.config(bg=t["button"], fg=t["fg"],
+                               activebackground=t["button_active"],
+                               activeforeground=t["fg"],
+                               relief="flat", bd=0,
+                               highlightthickness=0)
+            except Exception:
+                pass
 
     def _on_bypass_toggle(self):
         self._apply(save=True)

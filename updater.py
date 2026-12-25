@@ -1,6 +1,6 @@
 """MuteNoise in-app updates via GitHub Releases.
 
-The "server" is GitHub: publishing a version tag (v1.9.3) triggers the
+The "server" is GitHub: publishing a version tag (v2.0.0) triggers the
 Build workflow, which attaches MuteNoise-Setup.exe + portable exe to a
 GitHub Release. Installed apps ask GitHub for the latest release,
 show the release notes in an in-app dialog (Skip / Update), download
@@ -12,7 +12,7 @@ check_for_update() returns None and the app carries on normally.
 
 Trust rules (the downloaded exe is run, so be strict):
 - Only a strict vX.Y.Z tag counts; pre-releases/drafts and tags like
-  v1.9.3-beta are ignored.
+  v2.0.0-beta are ignored.
 - Only the asset named exactly "MuteNoise-Setup.exe" is downloaded -
   never "any .exe" (that could be the portable build, or worse).
 - Download URLs must be https on an allowlisted GitHub host, and
@@ -34,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "1.9.3"
+APP_VERSION = "2.0.0"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")

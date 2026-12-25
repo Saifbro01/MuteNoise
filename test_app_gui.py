@@ -886,11 +886,11 @@ def test_dark_mode_toggle_persists_and_recolours():
 def test_wave_animation_draws_and_moves():
     a = _make_app()
     a._draw_wave()
-    assert len(a.wave_canvas.shapes) == 38  # 36 bars + strand + dot
+    assert len(a.wave_canvas.shapes) == 42  # 40 bars + strand + dot
     first = dict(a.wave_canvas.coords_map)
     a._draw_wave()
     # Items are REUSED (no new shapes), only moved.
-    assert len(a.wave_canvas.shapes) == 38
+    assert len(a.wave_canvas.shapes) == 42
     assert first != a.wave_canvas.coords_map  # phase moved
     # Running shows the pulsing live dot; idle hides it (same item)
     dot = a._wave_items[2]
@@ -899,7 +899,7 @@ def test_wave_animation_draws_and_moves():
     a.engine.out_level = 0.3
     a._draw_wave()
     assert a.wave_canvas.item_kw[dot]["state"] == "normal"
-    assert len(a.wave_canvas.shapes) == 38
+    assert len(a.wave_canvas.shapes) == 42
     a.running = False
     # Animation loop reschedules itself and stops cleanly on exit
     a._animate()
@@ -1612,6 +1612,45 @@ def test_update_progress_coalesced_and_cancel_close():
         assert a._update_dialog is None
     finally:
         app_mod.download_update = orig_dl
+
+
+
+def test_strength_presets_and_value_label():
+    a = _make_app()
+    assert [v for v, _b in a.preset_btns] == [55, 75, 92]
+    assert [b.kw["text"] for _v, b in a.preset_btns] == [
+        "Natural", "Balanced", "Strong"]
+    a._set_preset(75)
+    # Balanced highlighted, value label shows it.
+    assert a.strength_value_label.kw["text"] == "75%"
+    balanced = a.preset_btns[1][1]
+    assert balanced.kw["bg"] == "#1a9e4b"
+    a._set_preset(92)
+    assert a.strength_var.get() == 92
+    assert a.strength_value_label.kw["text"] == "92%"
+    assert a.preset_btns[2][1].kw["bg"] == "#1a9e4b"
+    assert balanced.kw["bg"] != "#1a9e4b"
+    # Presets retranslate with the language toggle.
+    a._toggle_language()
+    assert a.preset_btns[0][1].kw["text"] != "Natural"
+    a._toggle_language()
+    assert a.preset_btns[0][1].kw["text"] == "Natural"
+
+
+def test_hero_card_panel_surface_both_themes():
+    a = _make_app(theme="dark")
+    dark = app_mod.THEMES["dark"]
+    assert a.hero_card.kw["bg"] == dark["panel"]
+    assert a.status.kw["bg"] == dark["panel"]
+    assert a.device_info.kw["bg"] == dark["panel"]
+    assert a.start_btn.master is a.hero_card
+    # Noise test stays a prominent accent in dark mode.
+    assert a.test_btn.kw["bg"] == "#1565c0"
+    a._toggle_theme()
+    light = app_mod.THEMES["light"]
+    assert a.hero_card.kw["bg"] == light["panel"]
+    assert a.status.kw["bg"] == light["panel"]
+    assert a.test_btn.kw["bg"] == "#1565c0"
 
 
 if __name__ == "__main__":

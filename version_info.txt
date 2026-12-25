@@ -7,8 +7,8 @@
 # MyAppVersion - test_updater.py checks all of them match.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 9, 3, 0),
-    prodvers=(1, 9, 3, 0),
+    filevers=(2, 0, 0, 0),
+    prodvers=(2, 0, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -22,12 +22,12 @@ VSVersionInfo(
         '040904B0',
         [StringStruct('CompanyName', 'Saifullah Al Saif'),
          StringStruct('FileDescription', 'MuteNoise - live mic noise suppression for any Windows PC'),
-         StringStruct('FileVersion', '1.9.3.0'),
+         StringStruct('FileVersion', '2.0.0.0'),
          StringStruct('InternalName', 'MuteNoise'),
          StringStruct('LegalCopyright', 'Copyright (c) 2026 Saifullah Al Saif. MIT License.'),
          StringStruct('OriginalFilename', 'MuteNoise.exe'),
          StringStruct('ProductName', 'MuteNoise'),
-         StringStruct('ProductVersion', '1.9.3.0')])
+         StringStruct('ProductVersion', '2.0.0.0')])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]

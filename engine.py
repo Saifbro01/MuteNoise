@@ -645,6 +645,67 @@ class VoiceGain:
         return sanitize(x * ramp).astype(np.float32)
 
 
+class DeEsser:
+    """Gentle high-frequency harshness control (de-essing).
+
+    RNNoise on narrowband/Bluetooth mics can leave a harsh, spitty
+    edge on sibilants ("s", "sh") - part of the "robotic" sound.
+    Split the signal at ~5kHz with a one-pole crossover; only
+    when the high band dominates the frame (a sibilant or a harsh
+    artefact, never normal voiced speech, whose energy sits far
+    lower) is the high band turned down, by at most ~6dB, with
+    smoothed, ramped gain so it never pumps or clicks. Voiced
+    frames pass bit-identical apart from the crossover sum, which
+    reconstructs the input exactly (lp + hf == x)."""
+
+    FC = 5000.0
+    RATIO_ON = 0.28      # hf/total RMS above this = sibilant/harsh
+    MIN_HF_GAIN = 0.50   # at most -6dB on the high band
+
+    def __init__(self, sample_rate=SR):
+        self.alpha = 1.0 - math.exp(
+            -2.0 * math.pi * self.FC / float(sample_rate))
+        self.reset()
+
+    def reset(self):
+        self._lp = 0.0
+        self.hf_gain = 1.0
+
+    def process(self, x, amount=1.0):
+        x = sanitize(x)
+        if len(x) == 0:
+            return x
+        if not math.isfinite(self._lp) \
+                or not math.isfinite(self.hf_gain):
+            self.reset()
+        amount = min(1.0, max(0.0, _finite_float(amount, 1.0)))
+        a = self.alpha
+        lp = np.empty(len(x), dtype=np.float64)
+        state = self._lp
+        xf = x.astype(np.float64)
+        for i in range(len(x)):
+            state += a * (xf[i] - state)
+            lp[i] = state
+        self._lp = float(state)
+        hf = xf - lp
+        total_rms = float(np.sqrt(np.mean(xf ** 2)))
+        hf_rms = float(np.sqrt(np.mean(hf ** 2)))
+        ratio = hf_rms / total_rms if total_rms > 1e-9 else 0.0
+        if ratio <= self.RATIO_ON or total_rms < 0.01:
+            target = 1.0
+        else:
+            target = max(self.MIN_HF_GAIN, self.RATIO_ON / ratio)
+        target = 1.0 - (1.0 - target) * amount
+        # Fast attack (catch the sibilant), slow release (no pumping).
+        coef = 0.35 if target < self.hf_gain else 0.08
+        new_gain = self.hf_gain + (target - self.hf_gain) * coef
+        if new_gain == self.hf_gain == 1.0:
+            return x.copy()  # voiced frame: untouched
+        ramp = np.linspace(self.hf_gain, new_gain, len(x))
+        self.hf_gain = float(new_gain)
+        return sanitize(lp + hf * ramp).astype(np.float32)
+
+
 def soft_limit(x, knee=0.85):
     """Identity below the knee, tanh soft-clip above it (max 1.0)."""
     x = sanitize(x)
@@ -663,18 +724,31 @@ class FrameProcessor:
     """Buffers arbitrary chunks into 480-sample RNNoise frames at 48kHz.
 
     Chain per frame: 75Hz high-pass -> voice gain (AGC) -> RNNoise
-    -> VAD-adaptive dry mix -> soft limiter.
+    -> VAD-adaptive dry mix -> adaptive pause gate -> de-esser ->
+    soft limiter.
 
     Dry mix: even at strength 100 a little aligned dry voice is
     mixed back so RNNoise can never gate the voice to silence or
     strip it to a robot on narrowband Bluetooth audio. The dry
     weight adapts to RNNoise's VAD: in pauses (low VAD) it drops
-    to a quarter, so room noise between words stays quiet instead
-    of leaking through the dry path; during confident speech it is
-    full; and if RNNoise gates confident speech to near-silence
-    (quiet voice it misjudges), the dry weight rises to override
-    the gate. VAD is smoothed with a hangover so word tails are
-    not chopped.
+    to a small fraction, so room noise between words stays quiet
+    instead of leaking through the dry path; during confident
+    speech it is full; and if RNNoise gates confident speech to
+    near-silence (quiet voice it misjudges), the dry weight rises
+    to override the gate. VAD is smoothed with a hangover so word
+    tails are not chopped. The dry weight itself is smoothed and
+    ramped across each frame - frame-to-frame jumps in the mix
+    amplitude-modulate the voice, another robotic artefact.
+
+    Pause gate: RNNoise's wet output plus the dry leak still let
+    audible room noise through between words. A soft gate learns
+    the room noise floor during pauses and, when VAD says nobody
+    is speaking and the level sits at that floor, eases the whole
+    output down (more at higher strength, never a hard mute).
+    It opens fast on voice (VAD or a level clearly above the
+    floor with some VAD agreement) and closes slowly after the
+    VAD hangover, so word tails and quiet consonants survive -
+    the gate must never be what chops the voice.
 
     Bypass is a true bypass for the listener (untouched original
     voice out) but the denoiser/AGC/high-pass still run on the
@@ -682,8 +756,8 @@ class FrameProcessor:
     state instead of a burst of stale-state artefacts.
     """
 
-    DRY_BASE = 0.10        # dry weight at strength 1, speech present
-    PAUSE_DRY_FACTOR = 0.35
+    DRY_BASE = 0.08        # dry weight at strength 1, speech present
+    PAUSE_DRY_FACTOR = 0.15
     GATED_DRY_MAX = 0.50   # dry override when RNNoise gates speech
 
     def __init__(self, denoiser=None, strength=1.0, bypass=False):
@@ -704,6 +778,11 @@ class FrameProcessor:
         self._dry_tail = np.zeros(2 * FRAME, dtype=np.float32)
         self.vad = 0.0
         self._vad_smooth = 0.0
+        self._dry_w_smooth = None   # smoothed dry weight (None=unset)
+        self._gate_gain = 1.0       # smoothed pause-gate gain
+        self._gate_hangover = 0     # frames gate stays open post-voice
+        self._noise_floor = 0.002   # learned room floor (dry RMS)
+        self.de_esser = DeEsser(SR)
         self.in_level = 0.0
         self.out_level = 0.0
         self.resets = 0  # auto-resets after non-finite audio/state
@@ -744,10 +823,15 @@ class FrameProcessor:
         on one mic must never be applied to another."""
         self.voice_gain.reset()
         self.high_pass.reset()
+        self.de_esser.reset()
         self._pending = np.zeros(0, dtype=np.float32)
         self._dry_tail = np.zeros(2 * FRAME, dtype=np.float32)
         self.vad = 0.0
         self._vad_smooth = 0.0
+        self._dry_w_smooth = None
+        self._gate_gain = 1.0
+        self._gate_hangover = 0
+        self._noise_floor = 0.002
         self.in_level = 0.0
         self.out_level = 0.0
         if reset_denoiser and self.denoiser is not None:
@@ -759,7 +843,13 @@ class FrameProcessor:
                     pass
 
     def _dry_weight(self, wet, dry_aligned):
-        base = 1.0 - 0.90 * min(1.0, self.strength)
+        # Gentler curve than the old linear 1-0.9*s: a little more
+        # suppression through the mid range (where most users sit)
+        # while keeping an 8% aligned dry floor at strength 100 so
+        # the voice can never be stripped to a robot. At the 75
+        # default the speech dry share is ~27% (was 32.5%).
+        base = 1.0 - (1.0 - self.DRY_BASE) \
+            * min(1.0, self.strength) ** 0.8
         # Pause: shrink the dry leak. Speech: full dry floor.
         factor = self.PAUSE_DRY_FACTOR + (1.0 - self.PAUSE_DRY_FACTOR) \
             * self._vad_smooth
@@ -769,10 +859,60 @@ class FrameProcessor:
         # RNNoise is gating real speech; let the dry voice through.
         if self._vad_smooth > 0.50:
             dry_rms = self._rms(dry_aligned)
-            if dry_rms > 0.004 and self._rms(wet) < 0.50 * dry_rms:
+            # 0.42, not 0.50: a wet path at exactly half the dry
+            # level is working, not gating - only a clearly
+            # gated wet path earns the dry override.
+            if dry_rms > 0.004 and self._rms(wet) < 0.42 * dry_rms:
                 dry_w = max(dry_w, min(self.GATED_DRY_MAX,
                                        base + 0.40 * self._vad_smooth))
         return min(1.0, max(0.0, dry_w))
+
+    @staticmethod
+    def _smoothstep(v):
+        v = min(1.0, max(0.0, v))
+        return v * v * (3.0 - 2.0 * v)
+
+    def _gate_target(self, dry_aligned):
+        """Pause-gate target gain for this frame (see class docs).
+
+        Learns the room floor only in clear pauses; opens on VAD,
+        or on a level well above the floor when VAD at least
+        partly agrees (a loud noise burst alone must not open it,
+        and quiet speech near the floor opens via VAD)."""
+        dry_rms = self._rms(dry_aligned)
+        if not math.isfinite(self._noise_floor) \
+                or not math.isfinite(self._gate_gain):
+            self._noise_floor = 0.002
+            self._gate_gain = 1.0
+        # Hangover: confident voice holds the gate fully open for
+        # 180ms after VAD drops, so word tails/consonants are
+        # never gated; after that the gate may close between
+        # words instead of waiting on the slow VAD smoothing.
+        if self.vad > 0.45:
+            self._gate_hangover = 18
+        elif self._gate_hangover > 0:
+            self._gate_hangover -= 1
+        if self.vad < 0.12 and self._gate_hangover == 0:
+            # Clear pause: track the room. Falls fast, rises at a
+            # moderate rate so a fan switching on is learned in
+            # ~half a second instead of holding the gate open.
+            coef = 0.2 if dry_rms < self._noise_floor else 0.02
+            self._noise_floor += (dry_rms - self._noise_floor) * coef
+            self._noise_floor = min(max(self._noise_floor, 0.0003),
+                                    0.08)
+        vad_open = self._smoothstep((self.vad - 0.08) / 0.25)
+        if self._gate_hangover > 0:
+            vad_open = 1.0
+        level_open = 0.0
+        if self.vad > 0.08 and dry_rms > 0:
+            ratio = dry_rms / max(self._noise_floor, 1e-6)
+            level_open = self._smoothstep(
+                (math.log2(max(ratio, 1e-6)) - 1.0) / 2.0)
+        open_amt = max(vad_open, level_open)
+        # Never a hard mute: at strength 75 pauses ease to ~-10dB
+        # extra, at 100 to -20dB, at 55 only ~-6dB (Natural).
+        min_gain = 1.0 - 0.90 * min(1.0, self.strength)
+        return min_gain + (1.0 - min_gain) * open_amt
 
     def _process_frames(self, ready):
         """ready: whole frames @48kHz. Returns processed audio.
@@ -826,14 +966,42 @@ class FrameProcessor:
             self.vad = min(1.0, max(0.0, vad))
             # VAD smoothing: fast attack, slow release (hangover)
             # so the dry mix does not pump between syllables.
-            coef = 0.5 if self.vad > self._vad_smooth else 0.06
+            coef = 0.5 if self.vad > self._vad_smooth else 0.09
             self._vad_smooth += (self.vad - self._vad_smooth) * coef
             if not use_denoiser:
                 frames_out.append(boosted)  # fed only to stay warm
                 continue
-            dry_w = self._dry_weight(wet, dry_aligned)
-            frames_out.append(wet * (1.0 - dry_w)
-                              + dry_aligned * dry_w)
+            # Smooth + ramp the dry weight: rising fast protects
+            # speech RNNoise is gating, falling slowly avoids
+            # pumping between syllables. Ramping across the frame
+            # (instead of a 10ms step) removes mix modulation.
+            dry_target = self._dry_weight(wet, dry_aligned)
+            if self._dry_w_smooth is None \
+                    or not math.isfinite(self._dry_w_smooth):
+                self._dry_w_smooth = dry_target
+            coef = 0.4 if dry_target > self._dry_w_smooth else 0.18
+            dry_new = self._dry_w_smooth \
+                + (dry_target - self._dry_w_smooth) * coef
+            dry_ramp = np.linspace(self._dry_w_smooth, dry_new,
+                                   FRAME, dtype=np.float32)
+            self._dry_w_smooth = float(dry_new)
+            mixed = wet * (1.0 - dry_ramp) + dry_aligned * dry_ramp
+            # Adaptive pause gate, likewise smoothed and ramped:
+            # opens fast on voice, closes slowly after the VAD
+            # hangover so tails are never chopped.
+            gate_target = self._gate_target(dry_aligned)
+            coef = 0.55 if gate_target > self._gate_gain else 0.12
+            gate_new = self._gate_gain \
+                + (gate_target - self._gate_gain) * coef
+            gate_ramp = np.linspace(self._gate_gain, gate_new,
+                                    FRAME, dtype=np.float32)
+            self._gate_gain = float(gate_new)
+            mixed = mixed * gate_ramp
+            # De-ess harsh sibilance (full effect from strength
+            # ~75 up, gentler below so Natural stays natural).
+            mixed = self.de_esser.process(
+                mixed, amount=min(1.0, self.strength * 1.33))
+            frames_out.append(sanitize(mixed).astype(np.float32))
         return np.concatenate(frames_out) if frames_out \
             else np.zeros(0, dtype=np.float32)
 
