@@ -1653,6 +1653,35 @@ def test_hero_card_panel_surface_both_themes():
     assert a.test_btn.kw["bg"] == "#1565c0"
 
 
+
+def test_vbcable_bundle_credit_everywhere():
+    # VB-Audio donationware condition: credit must stay clear in
+    # installer, app and README, or bundling permission is at risk.
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    def read(name):
+        with open(os.path.join(here, name), encoding="utf-8") as f:
+            return f.read()
+    credit = read("VB-CABLE-CREDIT.txt")
+    for text in (credit, read("README.md")):
+        assert "VB-Audio" in text
+        assert "vb-cable.com" in text
+        assert "donationware" in text.lower()
+    iss = read("installer.iss")
+    assert "InfoBeforeFile=VB-CABLE-CREDIT.txt" in iss
+    assert 'Source: "vbcable\\*"' in iss
+    assert "VBCABLE_Setup_x64.exe" in iss
+    assert "'-h -i -H'" in iss  # VB-Audio silent install flags
+    assert "runas" in iss  # driver install needs admin
+    assert "restart" in iss.lower()
+    fetch = read("fetch_vbcable.py")
+    assert "download.vb-audio.com" in fetch
+    assert "PACK_SHA256" in fetch
+    # App credit strings in both languages.
+    for lang in ("en", "bn"):
+        assert "VB-Audio" in app_mod.STRINGS[lang]["vb_credit"]
+        assert "vb-cable.com" in app_mod.STRINGS[lang]["vb_credit"]
+
 if __name__ == "__main__":
     for name, fn in sorted(list(globals().items())):
         if name.startswith("test_"):

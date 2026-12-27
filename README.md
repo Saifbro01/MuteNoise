@@ -129,10 +129,19 @@ boxes in the installer — they are unticked by default, and updates
 never re-add an icon/auto-start you removed. No Python install
 needed. A portable single-file **`MuteNoise.exe`** is also attached
 if you prefer (see the portable update warning above).
-You only need **VB-CABLE** (free virtual mic driver): the installer
-checks for it and offers the official download page if missing
-(https://vb-audio.com/Cable/ — extract, right-click
-`VBCABLE_Setup_x64.exe` → **Run as administrator**, restart PC).
+**VB-CABLE is included** — no separate download. MuteNoise needs
+the VB-CABLE virtual microphone driver, so the installer bundles
+it and installs it silently if it is not already on your PC
+(Windows asks for administrator permission once — click **Yes**),
+then asks you to **restart your PC once**.
+
+> **VB-CABLE credit:** VB-CABLE is developed by **VB-Audio**
+> (official website: **www.vb-cable.com**). It is distributed
+> under a **donationware** model — if you find it useful, you are
+> welcome to support VB-Audio through donations or licensing on
+> their website. MuteNoise bundles it with VB-Audio's permission
+> under that model; the same credit is shown in the installer and
+> in the app's Donate dialog.
 Then open MuteNoise from the Desktop icon, select your microphone
 (it starts automatically) or press the big **Start** button.
 **Mute Noise Microphone** (shown as `CABLE Output` if Windows rename
@@ -197,9 +206,11 @@ The exe is built by GitHub Actions on a Windows runner
 Artifacts. Pushing a version tag (e.g. `v1.0.0`) also attaches both
 to a GitHub Release.
 Or run **`build_exe.bat`** on a Windows PC to build
-`dist\MuteNoise.exe` locally (PyInstaller). Either way the exe runs
-without Python; VB-CABLE is still needed separately because it is
-a driver.
+`dist\MuteNoise.exe` locally (PyInstaller). The installer bundles
+VB-CABLE (fetched at build time from VB-Audio's official site by
+`fetch_vbcable.py`, SHA-256 verified — driver binaries are not
+stored in this repo). The portable exe alone still needs VB-CABLE
+installed on the PC (the installer puts it there).
 
 ## Troubleshooting / সমস্যা হলে
 
@@ -284,9 +295,14 @@ A watchdog reopens the streams automatically if the mic disconnects.
 - **RNNoise** © Jean-Marc Valin / Xiph.Org Foundation and contributors,
   BSD-style license — see `rnnoise-src/COPYING`. The bundled
   `rnnoise.dll` was cross-compiled from that source.
-- **VB-CABLE** is © VB-Audio Software, donationware for end users.
-  It is **not bundled** with MuteNoise — download it from the official
-  site: https://vb-audio.com/Cable/
+- **VB-CABLE** is developed by **VB-Audio** — official website
+  **www.vb-cable.com**. It is distributed under a **donationware**
+  model: if you find it useful, please support VB-Audio through
+  donations or licensing on their website. With VB-Audio's
+  permission, MuteNoise's installer bundles VB-CABLE and installs
+  it silently if missing (credit also shown in the installer info
+  page and the app's Donate dialog). Driver binaries are fetched
+  from VB-Audio at build time, not stored in this repo.
 
 ## Roadmap
 

@@ -64,6 +64,16 @@ updates** button always shows the dialog again.
   `/MUTENOISEBACKGROUND=1` makes a silent install relaunch hidden
   in the tray; `/LOG="C:\path\setup.log"` (native Inno Setup)
   writes an install log for debugging.
+- VB-CABLE is bundled in the installer (VB-Audio donationware
+  permission, 2026-12-27): the workflow's make_icon.py step runs
+  fetch_vbcable.py, which downloads the official driver pack,
+  verifies its pinned SHA-256 and extracts it to vbcable/ for
+  installer.iss. If VB-Audio ships a new pack, update PACK_NAME +
+  PACK_SHA256 in fetch_vbcable.py. Keep the VB-Audio credit
+  (installer info page, app Donate dialog, README) - it is a
+  condition of the permission. Release notes must say: VB-CABLE
+  now included, no separate download, restart PC once after
+  first install.
 - Uninstall keeps `%APPDATA%\MuteNoise` settings on purpose; see
   the README troubleshooting note for complete removal.
 - The app's default language is English (Bangla toggle in-app);

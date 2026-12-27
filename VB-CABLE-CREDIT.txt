@@ -1,0 +1,29 @@
+MuteNoise + VB-CABLE - please read (30 seconds)
+
+MuteNoise needs a virtual microphone driver to send your clean
+voice to Zoom / Discord / Meet / Messenger. That driver is
+VB-CABLE, and this installer includes it - no separate download.
+
+About VB-CABLE (important credit):
+- VB-CABLE is developed by VB-Audio. It is NOT made by MuteNoise.
+- Official website: www.vb-cable.com
+- VB-CABLE is distributed under a donationware model.
+- If you find VB-CABLE useful, you are welcome to support
+  VB-Audio through donations or licensing on their website.
+
+What this installer does:
+1. Installs MuteNoise.
+2. If VB-CABLE is not already on your PC, installs it silently
+   (Windows will ask for administrator permission - click Yes).
+3. After VB-CABLE installs, please RESTART your PC once, so
+   Windows sees the new "Mute Noise Microphone" (CABLE Output).
+
+If VB-CABLE is already installed, it is left as it is.
+Uninstalling MuteNoise does not remove VB-CABLE (other apps may
+use it) - remove it separately from Windows Settings if wanted.
+
+Bangla: VB-CABLE VB-Audio-r toiri, MuteNoise-er na. Official site
+www.vb-cable.com. Eta donationware - valo lagle VB-Audio-ke
+donation/license diye support korte paro. Installer nijei
+VB-CABLE install kore dibe, Windows admin permission chaile Yes
+dao, tarpor PC ekbar restart dao.

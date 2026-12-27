@@ -34,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 REPO = "Saifbro01/MuteNoise"
 LATEST_RELEASE_API = (
     f"https://api.github.com/repos/{REPO}/releases/latest")

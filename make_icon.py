@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Generate mutenoise.ico + logo.png from embedded base64 (CI-safe).
+"""Build prep the GitHub workflow runs before PyInstaller/Inno.
 
-Binaries cannot be pushed to the repo, so the GitHub workflow runs
-this before PyInstaller (--icon mutenoise.ico) and Inno Setup
-(SetupIconFile / shortcut IconFilename).
+1. Generate mutenoise.ico + logo.png from embedded base64.
+2. Fetch the official VB-CABLE driver pack (fetch_vbcable.py,
+   SHA-256 verified) into vbcable/ so installer.iss can bundle it
+   into MuteNoise-Setup.exe - permitted by VB-Audio under its
+   donationware model, with credit shown in the installer, the
+   app and the README. Driver binaries stay out of the repo.
 """
 import base64, io, os
 from PIL import Image
@@ -17,6 +20,8 @@ def main():
     logo.save(os.path.join(HERE, "mutenoise.ico"),
               sizes=[(16,16),(24,24),(32,32),(48,48),(64,64),(128,128),(256,256)])
     print("mutenoise.ico + logo.png generated from embedded logo")
+    from fetch_vbcable import fetch_vbcable
+    fetch_vbcable()
 
 if __name__ == "__main__":
     main()

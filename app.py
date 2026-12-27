@@ -46,7 +46,7 @@ try:
     from updater import (APP_VERSION, check_update_status,
                          download_update, launch_installer)
 except Exception:  # update check is optional, never block the app
-    APP_VERSION = "2.0.0"
+    APP_VERSION = "2.1.0"
     check_update_status = download_update = launch_installer = None
 
 try:
@@ -106,6 +106,8 @@ STRINGS = {
         "pay_crypto": "ক্রিপ্টো দিয়ে দাও (বিশ্ব)",
         "donate_note": "QR স্ক্যান করে পেমেন্ট করো। যাচাই ম্যানুয়ালি হয়, অটো-ভেরিফাই হয় না।",
         "sponsors": "গিটহাব স্পনসরস",
+        "vb_credit": "ভার্চুয়াল মাইক ড্রাইভার VB-CABLE তৈরি করেছে VB-Audio (www.vb-cable.com)। এটি donationware — ভালো লাগলে VB-Audio-কে donation/license দিয়ে support করো।",
+        "vb_support": "VB-Audio-কে support করো",
         "close": "বন্ধ করো",
         "no_device": "মাইক্রোফোন পাওয়া যায়নি। মাইক কানেক্ট করে হালনাগাদ চাপ দাও।",
         "no_cable": "ভার্চুয়াল মাইক পাওয়া যায়নি — ভিবি-কেবল ইনস্টল করে পিসি রিস্টার্ট দাও।",
@@ -181,9 +183,11 @@ STRINGS = {
         "pay_crypto": "Pay With Crypto (worldwide)",
         "donate_note": "Scan the QR to pay. Verification is manual only, never automatic.",
         "sponsors": "GitHub Sponsors",
+        "vb_credit": "Virtual mic driver VB-CABLE is developed by VB-Audio (www.vb-cable.com). It is donationware - if it helps you, please support VB-Audio with a donation or licence.",
+        "vb_support": "Support VB-Audio",
         "close": "Close",
         "no_device": "No microphone found. Connect a mic and press Refresh.",
-        "no_cable": "CABLE Input not found — install VB-CABLE and restart the PC (see setup.bat).",
+        "no_cable": "CABLE Input not found - restart the PC once after installing MuteNoise (VB-CABLE is included in the installer).",
         "win_on": "MuteNoise will open automatically at Windows startup.",
         "win_off": "Windows auto-start off.",
         "win_fail": "Could not set Windows startup (Windows only).",
@@ -1250,6 +1254,8 @@ class App(tk.Tk):
                 self.donate_crypto_btn.config(text=self.S("pay_crypto"))
                 self._donate_note.config(text=self.S("donate_note"))
                 self._donate_sponsors_btn.config(text=self.S("sponsors"))
+                self._donate_vb_label.config(text=self.S("vb_credit"))
+                self._donate_vb_btn.config(text=self.S("vb_support"))
                 self._donate_close_btn.config(text=self.S("close"))
             except Exception:
                 pass
@@ -1762,7 +1768,7 @@ class App(tk.Tk):
         win = tk.Toplevel(self)
         self.donate_win = win
         win.title(self.S("donate_title"))
-        self._resize_window(380, 560, win=win)
+        self._resize_window(380, 660, win=win)
         win.minsize(*self._clamp_size(340, 480))
         win.protocol("WM_DELETE_WINDOW", self._close_donate)
         self._donate_title_label = tk.Label(
@@ -1831,6 +1837,17 @@ class App(tk.Tk):
             win, text=self.S("sponsors"),
             command=lambda: webbrowser.open(DONATE["sponsors_url"]))
         self._donate_sponsors_btn.pack(pady=2)
+        # VB-Audio credit (donationware condition for bundling
+        # VB-CABLE in the installer - keep clearly visible).
+        self._donate_vb_label = tk.Label(
+            win, text=self.S("vb_credit"),
+            wraplength=340, justify="center")
+        self._donate_vb_label._mn_role = "muted"
+        self._donate_vb_label.pack(padx=14, pady=(8, 2))
+        self._donate_vb_btn = tk.Button(
+            win, text=self.S("vb_support"),
+            command=lambda: webbrowser.open("https://www.vb-cable.com/"))
+        self._donate_vb_btn.pack(pady=2)
         self._donate_close_btn = tk.Button(
             win, text=self.S("close"), command=self._close_donate)
         self._donate_close_btn.pack(pady=6)

@@ -11,12 +11,20 @@
 ;                           silent update instead of showing window
 ;   /ALLOWDOWNGRADE=1       permit installing over a newer version
 ;   /LOG="C:\path\setup.log"  Inno Setup's native install log
+; VB-CABLE bundling: VB-Audio (Vincent Burel, 2026-12-27) permits
+; distributing VB-CABLE embedded in this installer, including
+; silent installation, under its donationware model. Conditions
+; honoured here: VB-CABLE credited as a VB-Audio product with
+; www.vb-cable.com and the donationware/support note, clearly
+; shown on the info page (VB-CABLE-CREDIT.txt), in the app Donate
+; dialog and in README. Driver pack is fetched at build time by
+; fetch_vbcable.py (official URL, SHA-256 pinned) into vbcable/.
 ; Uninstall keeps user settings in %APPDATA%\MuteNoise on purpose
 ; (reinstall/update keeps mic choice etc.); delete that folder by
 ; hand for a completely clean removal. See README.
 
 #define MyAppName "MuteNoise"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "Saifullah Al Saif"
 #define MyAppURL "https://github.com/Saifbro01/MuteNoise"
 #define MyAppExeName "MuteNoise.exe"
@@ -49,6 +57,7 @@ UninstallDisplayName={#MyAppName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+InfoBeforeFile=VB-CABLE-CREDIT.txt
 CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion}.0
@@ -79,6 +88,11 @@ Type: filesandordirs; Name: "{app}\_internal"
 [Files]
 Source: "dist\MuteNoise\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "mutenoise.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "VB-CABLE-CREDIT.txt"; DestDir: "{app}"; Flags: ignoreversion
+; VB-CABLE driver package (VB-Audio donationware, see credit page).
+; Kept in the app folder so it can be reinstalled by hand if ever
+; needed; uninstalling MuteNoise does not remove the driver.
+Source: "vbcable\*"; DestDir: "{app}\vbcable"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\mutenoise.ico"; Comment: "Remove mic noise, send clean voice"
@@ -327,25 +341,78 @@ begin
     VBCableInUninstall(HKEY_CURRENT_USER);
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure InstallVBCable();
 var
   ErrorCode: Integer;
-  Msg: String;
+  SetupExe, Msg: String;
 begin
+  SetupExe := ExpandConstant('{app}\vbcable\VBCABLE_Setup_x64.exe');
+  if not FileExists(SetupExe) then
+  begin
+    Log('VB-CABLE setup missing from bundle: ' + SetupExe);
+    Exit;
+  end;
+  Msg := 'MuteNoise will now install VB-CABLE, the virtual ' +
+    'microphone driver developed by VB-Audio ' +
+    '(www.vb-cable.com, donationware).' + NewLine() + NewLine() +
+    'Windows will ask for administrator permission - click Yes. ' +
+    'After it finishes, restart your PC once so Windows sees ' +
+    'the new microphone.' + NewLine() + NewLine() +
+    'Bangla: Ekhon VB-CABLE install hobe (VB-Audio-r driver). ' +
+    'Windows admin permission chaile Yes dao, sesh hole PC ' +
+    'ekbar restart dao.';
+  MsgBox(Msg, mbInformation, MB_OK);
+  // Silent driver install, elevated (driver install needs admin).
+  // VB-Audio command line: -h hide GUI, -i install, -H hidden.
+  if ShellExec('runas', SetupExe, '-h -i -H',
+       ExpandConstant('{app}\vbcable'), SW_HIDE,
+       ewWaitUntilTerminated, ErrorCode) then
+  begin
+    Log('VB-CABLE silent install finished, code ' +
+      IntToStr(ErrorCode));
+    if VBCableInstalled() then
+    begin
+      Msg := 'VB-CABLE installed successfully.' + NewLine() +
+        NewLine() +
+        'Please restart your PC now so Windows sees the new ' +
+        '"Mute Noise Microphone" (CABLE Output).' + NewLine() +
+        NewLine() + 'Restart now?';
+      if MsgBox(Msg, mbConfirmation, MB_YESNO) = IDYES then
+        Exec(ExpandConstant('{sys}\shutdown.exe'),
+          '/r /t 5 /c "MuteNoise: restarting to finish VB-CABLE setup"',
+          '', SW_HIDE, ewNoWait, ErrorCode);
+    end
+    else
+      MsgBox('VB-CABLE may not have installed correctly.' +
+        NewLine() + NewLine() +
+        'Restart your PC and open MuteNoise. If the microphone ' +
+        'is still missing, run VBCABLE_Setup_x64.exe as ' +
+        'administrator from the vbcable folder inside the ' +
+        'MuteNoise install folder, or download VB-CABLE from ' +
+        'www.vb-cable.com (VB-Audio, donationware).',
+        mbError, MB_OK);
+  end
+  else
+  begin
+    Log('VB-CABLE install not started (UAC declined?), code ' +
+      IntToStr(ErrorCode));
+    MsgBox('VB-CABLE was not installed (administrator ' +
+      'permission was not given).' + NewLine() + NewLine() +
+      'MuteNoise needs VB-CABLE (developed by VB-Audio, ' +
+      'www.vb-cable.com, donationware) to work. Run this ' +
+      'installer again and click Yes, or run ' +
+      'VBCABLE_Setup_x64.exe as administrator from the vbcable ' +
+      'folder inside the MuteNoise install folder, then ' +
+      'restart your PC.', mbError, MB_OK);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  // Fresh interactive install only: silent in-app updates must
+  // never pop a UAC prompt or a reboot question. On update
+  // VB-CABLE is already installed from the first install.
   if (CurStep = ssPostInstall) and (not WizardSilent()) and
      (not VBCableInstalled()) then
-  begin
-    Msg := 'VB-CABLE is not installed yet.' + NewLine() + NewLine() +
-      'MuteNoise needs the free VB-CABLE virtual microphone driver ' +
-      '(we cannot bundle it - VB-Audio licensing).' +
-      NewLine() + NewLine() +
-      'Open the official VB-CABLE download page now?' + NewLine() +
-      'Install it, restart your PC, then open MuteNoise and press Start.' +
-      NewLine() + NewLine() +
-      'Bangla: VB-CABLE ekhono install hoy nai. Free driver ta official ' +
-      'site theke install kore PC restart dao, tarpor MuteNoise khule Start dao.';
-    if MsgBox(Msg, mbConfirmation, MB_YESNO) = IDYES then
-      ShellExec('open', 'https://vb-audio.com/Cable/', '', '',
-        SW_SHOWNORMAL, ewNoWait, ErrorCode);
-  end;
+    InstallVBCable();
 end;
