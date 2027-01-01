@@ -4,6 +4,8 @@
 
 **Mic noise off. Voice clear. — যেকোনো Windows PC-তে, GPU ছাড়াই।**
 
+[![Get it on GitHub](https://img.shields.io/badge/GET_IT_ON-GitHub-black?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Saifbro01/MuteNoise/releases/latest/download/MuteNoise-Setup.exe)
+
 MuteNoise removes background noise (fan, traffic, people talking nearby)
 from your microphone in real time, so the other side hears only your voice.
 Like NVIDIA Broadcast — but it runs on **any Windows PC or laptop**, even
@@ -332,3 +334,4 @@ MuteNoise is free and open source. If it helps you:
 Donations are verified manually only — the app never auto-verifies.
 Maintainers: donation QR files are `donate-mfs-qr.jpg` /
 `donate-crypto-qr.jpg`, configured in the `DONATE` dict in `app.py`.
+
